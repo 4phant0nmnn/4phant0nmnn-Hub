@@ -1,0 +1,2813 @@
+--[[
+	4Phant0nmn | Hub — UI
+	LocalScript -> StarterPlayer > StarterPlayerScripts
+	Tecla para mostrar/ocultar: RightShift
+]]
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local Stats = game:GetService("Stats")
+
+local player = Players.LocalPlayer
+local TOGGLE_KEY = Enum.KeyCode.RightShift
+local hubClosed = false -- true cuando se cierra con la X (ya no se puede abrir)
+
+----------------------------------------------------------------
+-- ICONOS: pega aquí los IDs que encuentres en la Toolbox
+-- ej: home = "rbxassetid://1234567"
+-- Si está vacío se usa el icono que viene en el script.
+----------------------------------------------------------------
+local ICON_IDS = {
+	logo = "", search = "", dashboard = "", home = "", misc = "", settings = "",
+	emote = "", spin = "", jump = "", ping = "", fps = "", players = "",
+	update = "", download = "", play = "", version = "",
+	minimize = "", close = "", hitbox = "", strafe = "", eye = "", unusual = "", boost = "", sky = "",
+	cat = "",   -- gato del botón minimizado
+	wings = "", -- alas del botón minimizado
+}
+
+----------------------------------------------------------------
+-- TEXTOS
+----------------------------------------------------------------
+local HUB_TITLE = "4Phant0nmn | Hub"
+local HUB_SUB = "By 4phant0nmn"
+local HUB_NAME = "4Phant0nmn"
+local VERSION_TEXT = "v1.0"
+-- imagen de fondo del banner (sube tu imagen a Roblox y pega el ID aquí)
+local HERO_IMAGE = "rbxassetid://108317401181456"
+
+----------------------------------------------------------------
+-- TEMA (Dark Purple Neon + cristal)
+----------------------------------------------------------------
+local C = {
+	bg = Color3.fromHex("#140B27"),        -- fondo
+	side = Color3.fromHex("#2D1450"),      -- barra lateral
+	panel = Color3.fromHex("#492472"),     -- paneles secundarios
+	border = Color3.fromHex("#5C298D"),    -- bordes
+	accent = Color3.fromHex("#9E2FF6"),    -- morado principal
+	grad = Color3.fromHex("#7733FA"),      -- morado del degradado
+	neon = Color3.fromHex("#C735FA"),      -- brillo neón
+	text = Color3.fromHex("#EFE9F7"),      -- texto principal
+	sub = Color3.fromHex("#AB98DB"),       -- texto secundario
+	off = Color3.fromRGB(58, 40, 88),      -- interruptor apagado
+	white = Color3.new(1, 1, 1),
+	online = Color3.fromRGB(46, 204, 113),
+}
+-- colores de la iluminación neón
+local L = {
+	outer = Color3.fromHex("#8F2BFF"),     -- resplandor exterior
+	border = Color3.fromHex("#A92EFF"),    -- borde iluminado
+	neon = Color3.fromHex("#C735FA"),      -- morado neón
+	active = Color3.fromHex("#D239FF"),    -- botón activo
+	secondary = Color3.fromHex("#7733FA"), -- resplandor secundario
+}
+local RASTER = {} -- iconos nuevos (se llenan más abajo)
+-- transparencia de cada capa (0 = sólido, 1 = invisible)
+local GLASS = {
+	main = 0.08,
+	side = 0.25,
+	card = 0.35,
+	row = 0.94,
+	field = 0.35,
+	pill = 0.93,
+}
+local GLASS_BLUR = 8 -- desenfoque del juego detrás del hub (0 = sin desenfoque)
+
+local FONT = Enum.Font.GothamMedium
+local FONT_B = Enum.Font.GothamBold
+local FONT_X = Enum.Font.GothamBlack
+
+local WIN_W, WIN_H = 840, 590
+local SIDE_W = 210
+local TOP_H = 72
+
+----------------------------------------------------------------
+-- UTILIDADES
+----------------------------------------------------------------
+local function corner(p, r)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, r or 8)
+	c.Parent = p
+	return c
+end
+
+local function stroke(p, color, thickness, transparency)
+	local s = Instance.new("UIStroke")
+	s.Color = color or C.border
+	s.Thickness = thickness or 1
+	s.Transparency = transparency or (color and 0 or 0.35)
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = p
+	return s
+end
+
+local function padding(p, l, r, t, b)
+	local u = Instance.new("UIPadding")
+	u.PaddingLeft = UDim.new(0, l or 0)
+	u.PaddingRight = UDim.new(0, r or 0)
+	u.PaddingTop = UDim.new(0, t or 0)
+	u.PaddingBottom = UDim.new(0, b or 0)
+	u.Parent = p
+	return u
+end
+
+local function gradient(p, c1, c2, rotation)
+	local g = Instance.new("UIGradient")
+	g.Color = ColorSequence.new(c1, c2)
+	g.Rotation = rotation or 0
+	g.Parent = p
+	return g
+end
+
+local function tween(obj, props, t)
+	TweenService:Create(obj, TweenInfo.new(t or 0.15, Enum.EasingStyle.Quad), props):Play()
+end
+
+local function text(parent, str, font, size, color)
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency = 1
+	l.Font = font or FONT
+	l.TextSize = size or 14
+	l.TextColor3 = color or C.text
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.Text = str
+	l.Parent = parent
+	return l
+end
+
+----------------------------------------------------------------
+-- ICONOS DIBUJADOS (cuadrícula 16x16, se escalan)
+----------------------------------------------------------------
+local function drawLine(parent, a, b, thickness, color)
+	local d = b - a
+	local l = Instance.new("Frame")
+	l.AnchorPoint = Vector2.new(0.5, 0.5)
+	l.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
+	l.Size = UDim2.fromOffset(d.Magnitude + thickness * 0.5, thickness)
+	l.Rotation = math.deg(math.atan2(d.Y, d.X))
+	l.BackgroundColor3 = color
+	l.BorderSizePixel = 0
+	l.Parent = parent
+end
+
+local function poly(parent, s, t, color, pts, closed)
+	for i = 1, #pts - 1 do
+		drawLine(parent, pts[i] * s, pts[i + 1] * s, t, color)
+	end
+	if closed then
+		drawLine(parent, pts[#pts] * s, pts[1] * s, t, color)
+	end
+end
+
+local V = Vector2.new
+
+local function arcPts(cx, cy, r, a0, a1, step)
+	local pts = {}
+	for a = a0, a1, step or 10 do
+		local t = math.rad(a)
+		table.insert(pts, V(cx + r * math.cos(t), cy + r * math.sin(t)))
+	end
+	return pts
+end
+
+local function ring(p, s, c, cx, cy, r, t)
+	local f = Instance.new("Frame")
+	f.AnchorPoint = Vector2.new(0.5, 0.5)
+	f.Position = UDim2.fromOffset(cx * s, cy * s)
+	f.Size = UDim2.fromOffset(r * 2 * s, r * 2 * s)
+	f.BackgroundTransparency = 1
+	f.Parent = p
+	corner(f, 1000)
+	stroke(f, c, t * s, 0)
+end
+
+local function dot(p, s, c, cx, cy, r)
+	local f = Instance.new("Frame")
+	f.AnchorPoint = Vector2.new(0.5, 0.5)
+	f.Position = UDim2.fromOffset(cx * s, cy * s)
+	f.Size = UDim2.fromOffset(r * 2 * s, r * 2 * s)
+	f.BackgroundColor3 = c
+	f.BorderSizePixel = 0
+	f.Parent = p
+	corner(f, 1000)
+end
+
+local function box(p, s, c, x, y, w, h, r)
+	local f = Instance.new("Frame")
+	f.Position = UDim2.fromOffset(x * s, y * s)
+	f.Size = UDim2.fromOffset(w * s, h * s)
+	f.BackgroundColor3 = c
+	f.BorderSizePixel = 0
+	f.Parent = p
+	corner(f, (r or 1.5) * s)
+end
+
+local DRAW = {}
+
+DRAW.logo = function(p, s, c) -- corona
+	poly(p, s, 1.6 * s, c, {V(2, 13), V(1.5, 4.5), V(5, 8), V(8, 3), V(11, 8), V(14.5, 4.5), V(14, 13)}, true)
+end
+
+DRAW.home = function(p, s, c)
+	poly(p, s, 1.6 * s, c, {
+		V(6.5, 14.5), V(6.5, 10), V(9.5, 10), V(9.5, 14.5), V(12.5, 14.5), V(12.5, 8),
+		V(14.5, 8), V(8, 2), V(1.5, 8), V(3.5, 8), V(3.5, 14.5),
+	}, true)
+end
+
+DRAW.misc = function(p, s, c) -- cubo
+	local t = 1.6 * s
+	local top, ur, lr = V(8, 1), V(14.5, 4.6), V(14.5, 11.4)
+	local bottom, ll, ul, ctr = V(8, 15), V(1.5, 11.4), V(1.5, 4.6), V(8, 8.2)
+	poly(p, s, t, c, {top, ur, lr, bottom, ll, ul}, true)
+	poly(p, s, t, c, {ul, ctr, ur})
+	poly(p, s, t, c, {ctr, bottom})
+end
+
+DRAW.dashboard = function(p, s, c) -- 4 cuadros
+	box(p, s, c, 1, 1, 6, 6, 1.6)
+	box(p, s, c, 9, 1, 6, 6, 1.6)
+	box(p, s, c, 1, 9, 6, 6, 1.6)
+	box(p, s, c, 9, 9, 6, 6, 1.6)
+end
+
+DRAW.settings = function(p, s, c) -- engrane
+	ring(p, s, c, 8, 8, 4.6, 1.6)
+	ring(p, s, c, 8, 8, 1.9, 1.4)
+	for k = 0, 7 do
+		local a = math.rad(k * 45)
+		drawLine(p, V(8 + 5 * math.cos(a), 8 + 5 * math.sin(a)) * s, V(8 + 7.2 * math.cos(a), 8 + 7.2 * math.sin(a)) * s, 2.4 * s, c)
+	end
+end
+
+DRAW.emote = function(p, s, c) -- carita feliz
+	ring(p, s, c, 8, 8.6, 6.4, 1.6)
+	dot(p, s, c, 5.8, 7.4, 1)
+	dot(p, s, c, 10.2, 7.4, 1)
+	poly(p, s, 1.5 * s, c, arcPts(8, 8.4, 3.4, 30, 150, 15))
+	poly(p, s, 1.4 * s, c, arcPts(8, 2.6, 2.2, 200, 340, 20)) -- mechón
+end
+
+DRAW.spin = function(p, s, c) -- flechas girando
+	local t = 1.7 * s
+	poly(p, s, t, c, arcPts(8, 8, 5.6, 200, 330, 10))
+	poly(p, s, t, c, arcPts(8, 8, 5.6, 20, 150, 10))
+	-- puntas
+	poly(p, s, t, c, {V(10.6, 1.4), V(13, 5.2), V(9, 5.6)})
+	poly(p, s, t, c, {V(5.4, 14.6), V(3, 10.8), V(7, 10.4)})
+end
+
+DRAW.jump = function(p, s, c) -- flecha arriba
+	for y = 2.5, 8.5, 0.6 do
+		local half = (y - 1.6) * 0.95
+		drawLine(p, V(8 - half, y) * s, V(8 + half, y) * s, 0.9 * s, c)
+	end
+	box(p, s, c, 5.8, 8, 4.4, 4.6, 0.6)
+	drawLine(p, V(4.2, 14.6) * s, V(11.8, 14.6) * s, 1.6 * s, c)
+end
+
+DRAW.ping = function(p, s, c) -- barras de señal
+	box(p, s, c, 1, 11, 2.6, 4, 0.8)
+	box(p, s, c, 4.8, 8, 2.6, 7, 0.8)
+	box(p, s, c, 8.6, 5, 2.6, 10, 0.8)
+	box(p, s, c, 12.4, 2, 2.6, 13, 0.8)
+end
+
+DRAW.fps = function(p, s, c) -- rayo
+	poly(p, s, 1.5 * s, c, {V(9.6, 1), V(3, 9), V(7.4, 9), V(6.2, 15), V(13, 6.8), V(8.6, 6.8)}, true)
+end
+
+DRAW.players = function(p, s, c) -- personas
+	ring(p, s, c, 6, 5, 2.6, 1.5)
+	poly(p, s, 1.5 * s, c, arcPts(6, 14.5, 5, 200, 340, 14))
+	ring(p, s, c, 11.8, 5.6, 2.1, 1.4)
+	poly(p, s, 1.4 * s, c, arcPts(11.8, 14, 3.8, 245, 335, 15))
+end
+
+DRAW.update = function(p, s, c) -- caja con flecha
+	local t = 1.6 * s
+	poly(p, s, t, c, {V(7, 3), V(3, 3), V(3, 13), V(13, 13), V(13, 9)})
+	poly(p, s, t, c, {V(7.5, 8.5), V(13.5, 2.5)})
+	poly(p, s, t, c, {V(9.2, 2.5), V(13.5, 2.5), V(13.5, 6.8)})
+end
+
+DRAW.download = function(p, s, c)
+	local t = 1.7 * s
+	poly(p, s, t, c, {V(8, 2), V(8, 10.5)})
+	poly(p, s, t, c, {V(4.5, 7.4), V(8, 10.9), V(11.5, 7.4)})
+	poly(p, s, t, c, {V(3, 14), V(13, 14)})
+end
+
+DRAW.play = function(p, s, c) -- triángulo relleno
+	for y = 2.6, 13.4, 0.7 do
+		local w = 10 * (1 - math.abs(y - 8) / 5.6)
+		if w > 0.3 then
+			drawLine(p, V(3.6, y) * s, V(3.6 + w, y) * s, math.max(1.2, 1.2 * s), c)
+		end
+	end
+end
+
+DRAW.search = function(p, s, c)
+	ring(p, s, c, 6.6, 6.6, 4.8, 1.8)
+	drawLine(p, V(10.5, 10.5) * s, V(14.5, 14.5) * s, 1.8 * s, c)
+end
+
+DRAW.close = function(p, s, c)
+	drawLine(p, V(3, 3) * s, V(13, 13) * s, 1.8 * s, c)
+	drawLine(p, V(13, 3) * s, V(3, 13) * s, 1.8 * s, c)
+end
+
+DRAW.minimize = function(p, s, c)
+	drawLine(p, V(3, 8) * s, V(13, 8) * s, 1.8 * s, c)
+end
+
+DRAW.version = function(p, s, c) -- </>
+	local t = 1.6 * s
+	poly(p, s, t, c, {V(5, 4), V(1.5, 8), V(5, 12)})
+	poly(p, s, t, c, {V(11, 4), V(14.5, 8), V(11, 12)})
+	drawLine(p, V(9.5, 3) * s, V(6.5, 13) * s, t, c)
+end
+
+DRAW.chevron = function(p, s, c)
+	poly(p, s, 2 * s, c, {V(3, 6), V(8, 11), V(13, 6)})
+end
+
+DRAW.eye = function(p, s, c) -- ojo con pestañas
+	local t = 1.4 * s
+	poly(p, s, t, c, arcPts(8, 13.5, 7.6, 205, 335, 13))
+	poly(p, s, t, c, arcPts(8, 5.5, 7.6, 25, 155, 13))
+	dot(p, s, c, 8, 9.5, 2.4)
+	for _, a in {-90, -60, -120, -30, -150} do
+		local r = math.rad(a)
+		drawLine(p, V(8 + 5.6 * math.cos(r), 9.5 + 5.6 * math.sin(r)) * s, V(8 + 7.6 * math.cos(r), 9.5 + 7.6 * math.sin(r)) * s, t, c)
+	end
+end
+
+DRAW.unusual = function(p, s, c) -- destellos
+	local function star(cx, cy, ro, ri)
+		local pts = {}
+		for k = 0, 7 do
+			local r = k % 2 == 0 and ro or ri
+			local a = math.rad(k * 45 - 90)
+			table.insert(pts, V(cx + r * math.cos(a), cy + r * math.sin(a)))
+		end
+		poly(p, s, 1.3 * s, c, pts, true)
+	end
+	star(6.5, 9, 6, 1.8)
+	star(12.5, 3.5, 2.6, 0.9)
+end
+
+DRAW.boost = function(p, s, c) -- velocímetro
+	poly(p, s, 1.6 * s, c, arcPts(8, 11, 6.2, 180, 360, 15))
+	drawLine(p, V(8, 11) * s, V(11.5, 6.5) * s, 1.6 * s, c)
+	dot(p, s, c, 8, 11, 1.5)
+end
+
+DRAW.sky = function(p, s, c) -- nube con sol
+	ring(p, s, c, 11, 5, 2.6, 1.3)
+	poly(p, s, 1.4 * s, c, arcPts(5, 10.5, 2.6, 150, 270, 20))
+	poly(p, s, 1.4 * s, c, arcPts(8.5, 9, 3.4, 200, 340, 20))
+	poly(p, s, 1.4 * s, c, arcPts(11.5, 11, 2.6, 270, 390, 20))
+	drawLine(p, V(3.5, 13.5) * s, V(13, 13.5) * s, 1.4 * s, c)
+end
+
+DRAW.strafe = function(p, s, c) -- flecha con líneas de velocidad
+	local t = 1.6 * s
+	poly(p, s, t, c, {V(9, 3.5), V(14.5, 8), V(9, 12.5)})
+	drawLine(p, V(6, 8) * s, V(14, 8) * s, t, c)
+	drawLine(p, V(1.5, 4) * s, V(6, 4) * s, t, c)
+	drawLine(p, V(1.5, 12) * s, V(6, 12) * s, t, c)
+end
+
+DRAW.hitbox = function(p, s, c) -- caja con esquinas
+	local t = 1.6 * s
+	poly(p, s, t, c, {V(1.5, 5.5), V(1.5, 1.5), V(5.5, 1.5)})
+	poly(p, s, t, c, {V(10.5, 1.5), V(14.5, 1.5), V(14.5, 5.5)})
+	poly(p, s, t, c, {V(1.5, 10.5), V(1.5, 14.5), V(5.5, 14.5)})
+	poly(p, s, t, c, {V(10.5, 14.5), V(14.5, 14.5), V(14.5, 10.5)})
+	box(p, s, c, 5.2, 5.2, 5.6, 5.6, 1)
+end
+
+DRAW.sad = function(p, s, c)
+	ring(p, s, c, 8, 8, 7, 1.2)
+	dot(p, s, c, 5.6, 6.4, 0.8)
+	dot(p, s, c, 10.4, 6.4, 0.8)
+	poly(p, s, 1.1 * s, c, {V(5, 11.6), V(6.1, 10.6), V(8, 10.1), V(9.9, 10.6), V(11, 11.6)})
+end
+
+-- Iconos que mandaste (64x64, alfa en hex). Se pintan con EditableImage.
+local BITMAPS = {
+	home = "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000220000000000000000000000000000000000000000000000000000000000003cffc30000000000000000000000000000000000000000000000000000000006ffffff600000000000000000000000000000000000000000000000000000008ffffffff800000000000000000000000000000000000000000000000000001bfffe44efffb100000000000000000000000000000000000000000000000002dfffc2002cfffd2000000000000000000000000000000000000000000000005efffa000000afffe50000000000000000000000000000000000000000000007ffff8000000008ffff70000000000000000000000000000000000000000000affff500000000005ffffa00000000000000000000000000000000000000002cfffd30000000000003dfffc200000000000000000000000000000000000004efffb1000000000000001bfffe4000000000000000000000000000000000006ffff90000000000000000009ffff60000000000000000000000000000000008ffff6000000000000000000006ffff80000000000000000000000000000001bfffe400000000000000000000004efffb10000000000000000000000000003dfffc20000000000000000000000002cfffd300000000000000000000000005ffffa0000000000000000000000000000affff5000000000000000000000007ffff70000000000000000000000000000007ffff7000000000000000000000affff5000000000000000000000000000000005ffffa0000000000000000002cfffd200000000000000000000000000000000002dfffc20000000000000004efffb10000000000000000000000000000000000001bfffe400000000000006ffff800000000000000000000000000000000000000008ffff6000000000009ffff60000000000000000000000000000000000000000006ffff9000000001bfffe3000000000000000000000000000000000000000000003efffb1000003dfffc100000000000000000000000000000000000000000000001cfffd30005ffffa00000000000000000000000000000000000000000000000000affff504ffff700000000000000000000000000000000000000000000000000007ffff4cffe50000000000000000000000000000000000000000000000000000005effcfff4000000000000000000000000000000000000000000000000000000004ffffff6222221000000000000000000000000000000000000000000001222226fffbfffffffff80000000000000000000000000000000000000000008fffffffffb3fffffffffe000000000000000000000000000000000000000000efffffffff303cfffffffe000000000000000000000000000000000000000000efffffffc3000012214ffe000000000000000000000000000000000000000000eff4122100000000002ffe000000000000000000000000000000000000000000eff2000000000000003ffe000000000000000000000000000000000000000000eff3000000000000003ffe000000000000000000000000000000000000000000eff3000000000000003ffe000000000000013223332233322310000000000000eff3000000000000003ffe0000000000003effffffffffffffe3000000000000eff3000000000000003ffe0000000000008ffffffffffffffff8000000000000eff3000000000000003ffe0000000000008fffeeeeeeeeeefff8000000000000eff3000000000000003ffe0000000000008ff900000000009ff8000000000000eff3000000000000003ffe0000000000008ff900000000009ff8000000000000eff3000000000000003ffe0000000000008ff900000000009ff8000000000000eff3000000000000003ffe0000000000008ff900000000009ff8000000000000eff3000000000000003ffe0000000000008ff900000000009ff8000000000000eff3000000000000003ffe0000000000008ff900000000009ff8000000000000eff3000000000000003ffe0000000000008ff900000000009ff8000000000000eff3000000000000003ffe0000000000008ff900000000009ff8000000000000eff3000000000000003ffe0000000000008ff900000000009ff8000000000000eff3000000000000003ffe0000000000008ff900000000009ff8000000000000eff3000000000000003ffe0000000000008ff900000000009ff8000000000000eff3000000000000003ffe0000000000008ff900000000009ff8000000000000eff3000000000000002fff2000000000008ff900000000009ff8000000000002fff2000000000000000dff7000000000008ff900000000009ff8000000000007ffd00000000000000008ffe200000000008ff900000000009ff800000000002eff800000000000000001effe51000000108ff900000000009ff80100000015effe1000000000000000005ffffeeeeeeeeefff900000000009fffeeeeeeeeeffff500000000000000000006fffffffffffffff900000000009fffffffffffffff60000000000000000000003aeffffffffffff400000000004ffffffffffffea300000000000000000000000012333333333310000000000001333333333321000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+	misc = "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000550000000000000000000000000000000000000000000000000000000000004cffd4000000000000000000000000000000000000000000000000000000002affffffb2000000000000000000000000000000000000000000000000000018ffffffffff8100000000000000000000000000000000000000000000000006dfffffddfffffe600000000000000000000000000000000000000000000003cffffff8008ffffffc400000000000000000000000000000000000000000029ffffffa200002affffffa20000000000000000000000000000000000000007efffffc4000000004cffffff70000000000000000000000000000000000005dfffffe60000000000006efffffd5000000000000000000000000000000003bffffff910000000000000018ffffffb3000000000000000000000000000019ffffffb30000000000000000003bffffff9100000000000000000000000006efffffd500000000000000000000005dfffffe700000000000000000000004cfffffe7000000000000000000000000007efffffc40000000000000000002affffff92000000000000000000000000000019ffffffa20000000000000018ffffffb3000000000000000000000000000000003bffffff81000000000000cfffffd60000000000000000000000000000000000006dfffffc000000000001fffffd1000000000000000000000000000000000000001dfffff100000000001efffffd50000000000000000000000000000000000005dfffffe100000000001efffffffa2000000000000000000000000000000001afffffffe100000000001effffffffe60000000000000000000000000000006effffffffe100000000001effc4dfffffc3000000000000000000000000003bfffffd4cffe100000000001effc007ffffff80000000000000000000000008ffffff800cffe100000000001effc0002bfffffd4000000000000000000004dfffffb3000cffe100000000001effc000006efffffa1000000000000000019fffffe600000cffe100000000001effc00000019fffffe6000000000000006efffffa1000000cffe100000000001effc000000004dfffffb300000000002bfffffd400000000cffe100000000001effc00000000008ffffff8000000007ffffff80000000000cffe100000000001effc000000000003bfffffd400004cfffffc300000000000cffe100000000001effc00000000000006efffffa119fffffe60000000000000cffe100000000001effc000000000000001afffffedfffffa200000000000000cffe100000000001effc00000000000000004dffffffffd50000000000000000cffe100000000001effc0000000000000000008ffffff8000000000000000000cffe100000000001effc00000000000000000003efff30000000000000000000cffe100000000001effc00000000000000000000dffd00000000000000000000cffe100000000001effc00000000000000000000dffe00000000000000000000cffe100000000001effc00000000000000000000dffe00000000000000000000cffe100000000001effc00000000000000000000dffe00000000000000000000cffe100000000001effc00000000000000000000dffe00000000000000000000cffe100000000001effc00000000000000000000dffe00000000000000000000cffe100000000001effc00000000000000000000dffe00000000000000000000cffe100000000001effc00000000000000000000dffe00000000000000000000cffe100000000001effc00000000000000000000dffe00000000000000000000cffe100000000001effe30000000000000000000dffe00000000000000000003effe100000000001fffff9100000000000000000dffe0000000000000000019fffff100000000000bfffffe60000000000000000dffe00000000000000006efffffb00000000000007ffffffc400000000000000dffe000000000000004cffffff70000000000000002affffffa2000000000000dffe0000000000002affffffa20000000000000000004cffffff800000000000dffe000000000007ffffffc400000000000000000000006efffffd5000000000dffe0000000005dfffffe6000000000000000000000000018ffffffb30000000dffe00000003bffffff8100000000000000000000000000002bffffff9100000dffe0000019ffffffb3000000000000000000000000000000004dfffffe70000dffe00006efffffd50000000000000000000000000000000000007efffffc400dffe004cfffffe700000000000000000000000000000000000000019ffffffa2dffd2affffff920000000000000000000000000000000000000000003bffffffffffffffffc300000000000000000000000000000000000000000000005dffffffffffffe6000000000000000000000000000000000000000000000000008ffffffffff8100000000000000000000000000000000000000000000000000002affffffa2000000000000000000000000000000000000000000000000000000004cffc400000000000000000000000000000000000000000000000000000000000055000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+	sad = "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000012344321000000000000000000000000000000000000000000000000000037bdffffffffdb7400000000000000000000000000000000000000000000039dffffffffffffffffe9400000000000000000000000000000000000000005cffffffffffffffffffffffc50000000000000000000000000000000000004cfffffffffedcbbcdefffffffffc40000000000000000000000000000000009fffffffea631000000136adfffffffa1000000000000000000000000000003dffffffa400000000000000004affffffd30000000000000000000000000005ffffffa30000000000000000000029ffffff600000000000000000000000006fffffc40000000000000000000000003cfffff7000000000000000000000006fffff900000000000000000000000000008fffff70000000000000000000005fffff60000000000000000000000000000005fffff600000000000000000003fffff4000000000000000000000000000000003fffff3000000000000000000dffff400000000000000000000000000000000003ffffe100000000000000009ffff50000000000000000000000000000000000005ffffa0000000000000003ffff9000000000000000000000000000000000000008ffff400000000000000cfffd0000000007ba5000000000000004ab7100000000cfffd00000000000005ffff300000000cffff80000000000007ffffd100000003ffff5000000000000cfffa000000008ffffff300000000002ffffff9000000009fffd000000000003ffff200000000cffffff700000000006ffffffd000000002ffff400000000009fffb000000000cffffff700000000006ffffffd000000000afffa0000000000efff40000000006ffffff200000000001ffffff70000000003fffe1000000003fffe00000000000affff60000000000005ffffb00000000000dfff4000000007fffa00000000000048720000000000000027850000000000009fff800000000bfff600000000000000000000000000000000000000000000005fffc00000000dfff300000000000000000000000000000000000000000000002fffe00000001fffe100000000000000000000000000000000000000000000000efff20000002fffd000000000000000000000000000000000000000000000000cfff30000003fffc000000000000000000000000000000000000000000000000bfff40000004fffb000000000000000000000000000000000000000000000000afff50000004fffb000000000000000000000000000000000000000000000000afff50000003fffc000000000000000000000000000000000000000000000000bfff40000002fffd000000000000000000000000000000000000000000000000cfff30000001fffe100000000000000000000000000000000000000000000000efff20000000dfff200000000000000000048bcddcb840000000000000000002fffe00000000bfff600000000000000039effffffffffe930000000000000005fffc000000008fff900000000000002affffffffffffffffa200000000000009fff8000000004fffe0000000000006ffffffffffffffffffff6000000000000dfff5000000000efff400000000009ffffffd95333359dffffff900000000003fffe10000000009fffa0000000009fffffc500000000005cfffff90000000009fffa00000000003ffff200000008fffff6000000000000006fffff800000001ffff400000000000cfffa0000005ffffe300000000000000003effff50000009fffd0000000000005ffff300000cfffe20000000000000000002efffc000002ffff60000000000000dfffc00000afff3000000000000000000003fffa00000bfffd000000000000004ffff800001ac500000000000000000000005ca100007ffff5000000000000000affff50000000000000000000000000000000000004ffffb00000000000000001effff300000000000000000000000000000000003ffffe1000000000000000003fffff3000000000000000000000000000000003effff400000000000000000006fffff50000000000000000000000000000004effff70000000000000000000007fffff800000000000000000000000000007fffff8000000000000000000000007fffffc30000000000000000000000002bfffff800000000000000000000000006ffffff920000000000000000000028ffffff70000000000000000000000000004dffffffa4000000000000000039ffffffe4000000000000000000000000000001afffffffd95200000000259dfffffffa1000000000000000000000000000000004dfffffffffecbaabcefffffffffd50000000000000000000000000000000000006cffffffffffffffffffffffd600000000000000000000000000000000000000004aeffffffffffffffffea400000000000000000000000000000000000000000000148beffffffffec851000000000000000000000000000000000000000000000000000234554320000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+	version = "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004740000000000000000000000000000000000000000000000000000000000006fff600000000000000000000000000000000000000000000000000000000000dfffe00000000000000000000000000000000000000000000000000000000000efffd00000000000000000000000000000000000000000000000000000000003ffffa00000000000000000000000000000000000000000000000000000000007ffff60000000000000000000000000000000000000000000000000000000000affff30000000000000000000000000000000000000000000000000000000000dfffe00000000000000000000000000000000000000000000000000000000002ffffb00000000000000000000000000000000000000000000019b60000000005ffff80005b9100000000000000000000000000000000000001dfff5000000008ffff4004fffd2000000000000000000000000000000000001dffffb00000000cffff100affffe20000000000000000000000000000000002dfffff800000001ffffd0007fffffe300000000000000000000000000000002efffffb000000003ffff90000afffffe3000000000000000000000000000003efffffa0000000007ffff600000affffff30000000000000000000000000003ffffffa0000000000affff30000009ffffff400000000000000000000000004ffffff900000000000dfffe000000009ffffff5000000000000000000000004ffffff9000000000002ffffb0000000008ffffff50000000000000000000005ffffff80000000000005ffff800000000007ffffff500000000000000000005ffffff800000000000009ffff4000000000007ffffff6000000000000000006ffffff700000000000000cffff10000000000006ffffff70000000000000006ffffff6000000000000001ffffc000000000000006ffffff700000000000000efffff50000000000000004ffff90000000000000005ffffff10000000000000efffff40000000000000007ffff60000000000000004ffffff100000000000007ffffff600000000000000affff2000000000000005ffffff80000000000000007ffffff60000000000000efffe000000000000005ffffff7000000000000000006ffffff7000000000002ffffb00000000000006ffffff700000000000000000005ffffff700000000005ffff70000000000006ffffff60000000000000000000005ffffff80000000009ffff4000000000007ffffff6000000000000000000000005ffffff900000000cffff100000000008ffffff500000000000000000000000004ffffff90000001ffffc00000000008ffffff50000000000000000000000000003ffffffa000004ffff90000000009ffffff4000000000000000000000000000003efffffa00007ffff500000000affffff400000000000000000000000000000003efffff7000bffff200000006fffffe30000000000000000000000000000000002effffb000efffe00000000affffe3000000000000000000000000000000000002dfff6002ffffb000000005fffe200000000000000000000000000000000000001ac70006ffff70000000006ca20000000000000000000000000000000000000000000009ffff40000000000000000000000000000000000000000000000000000000000cffff10000000000000000000000000000000000000000000000000000000001ffffc00000000000000000000000000000000000000000000000000000000004ffff900000000000000000000000000000000000000000000000000000000007ffff50000000000000000000000000000000000000000000000000000000000cffff20000000000000000000000000000000000000000000000000000000000dfffe000000000000000000000000000000000000000000000000000000000006fff700000000000000000000000000000000000000000000000000000000000048500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+}
+
+local AssetService = game:GetService("AssetService")
+local bitmapCache = {}
+
+local function bitmapContent(name)
+	if bitmapCache[name] ~= nil then return bitmapCache[name] end
+	local hex = BITMAPS[name]
+	local result = false
+	if hex then
+		local ok, content = pcall(function()
+			local ei = AssetService:CreateEditableImage({Size = Vector2.new(64, 64)})
+			local buf = buffer.create(64 * 64 * 4)
+			for i = 1, 64 * 64 do
+				local o = (i - 1) * 4
+				buffer.writeu8(buf, o, 255)
+				buffer.writeu8(buf, o + 1, 255)
+				buffer.writeu8(buf, o + 2, 255)
+				buffer.writeu8(buf, o + 3, tonumber(string.sub(hex, i, i), 16) * 17)
+			end
+			ei:WritePixelsBuffer(Vector2.zero, Vector2.new(64, 64), buf)
+			return Content.fromObject(ei)
+		end)
+		if ok then result = content end
+	end
+	bitmapCache[name] = result
+	return result
+end
+
+local function icon(parent, name, size, color)
+	local holder = Instance.new("Frame")
+	holder.Size = UDim2.fromOffset(size, size)
+	holder.BackgroundTransparency = 1
+	holder.Parent = parent
+
+	local function image()
+		local img = Instance.new("ImageLabel")
+		img.Size = UDim2.fromScale(1, 1)
+		img.BackgroundTransparency = 1
+		img.ImageColor3 = color
+		img.ScaleType = Enum.ScaleType.Fit
+		img.Parent = holder
+		return img
+	end
+
+	-- 1) ID de la Toolbox  2) icono que mandaste  3) icono dibujado
+	local id = ICON_IDS[name]
+	local bmp = RASTER[name] or bitmapContent(name)
+	if id and id ~= "" then
+		image().Image = id
+	elseif bmp then
+		image().ImageContent = bmp
+	elseif DRAW[name] then
+		DRAW[name](holder, size / 16, color)
+	end
+	return holder
+end
+
+-- Imágenes del botón minimizado (gato y alas) en base64
+local B64_CAT = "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JTpSgZKg4env4uPj4eLk3uXqzNHYoqiucnuAXmtuWWhqXGptcX6Cipacp7G4sLrDq7a8sby/usXHwsvOv8bKoautn6qtr7nDsLrGqLK7p7K7prO8nqu0q7jBrLnCq7nCsL7JtcPNpbK7m6Wuq7S8ucDEvcjLs8LFqri9r7rAvMbMx8zUv8PMqrC4lqCnjpqll6OroKyvsLy+xNDVytXcz9vh0uLra36QJzxZKD9iIjxdHTdYGjdWHTlYJTxaJDlRUmV4zdrl5+vy4d/i3+Djz9jdoa6xZ3N2RFNWO0tOOk1RPExSPEpRPkxUXWpykJ2mr7rCv8jPydHW0tncx8zPqK6xqbK3sbrDrLfCorC7oa65oq23m6awqra/rbjBq7bAtMHMr7vIoK25namytsLHvsnKwczNv8rNvcbLucDHsLrAkZqhanJ6TlhfQU1TRFFbUF5nZXF4gpCWtMHJyNXbzdfc3ebvucTVQFFqJT1bIj9cHDtWHDtXIDtZJTxYM0ZcoLC/5fD64eTs393j2NndwMnMi5qeU2JnRlheUmRrTmFpQlRcO0xUOUtTM0VNSlxki5mhvMTOy9LZ19zg2NvdvcDEq7K5rbe+rLnBrLvGpbO+naawl6GroKq0n6izrLbAsr7IrLjGqrbEqbe/usfKyNLTztfZzNXYwMrPmqWqZ3Z8RVVaOkpPOUpOPU1SO01TN0hPPEtSYW52lKCpu8rOytXZ1dji4eb2fIqfJz5XJEJcHT5XHjtVIzxYJTlSa3mL2uXw3eXt1dne0NDTx8rMrbS5doOLT11mZHN9Z3iCTmBsTWFpUmhuXHF3VWtxO1FXTV5lk5+myNHX1tvf293gyczPsLi8rri+qbW9prS+nqy2m6ewlaGqlqOsoK22rrrDrrvDqrbCpbG9qLS8tMDEz9PY1NvfxdHUhpebRVldNEtPPFNXQVdbQVdbRl1hTmFnSlxjQFBXUV9ng5GZscDGwczR09fe4ubzws3eSFxwIz5VIT9ZIz5WJTtVNkVcs7vJ6Ozz2+Hlyc3Ptri5ur3ArrO5cX2FZ3d/eoqTZHV+UmRvWG11YXl/eI+VhJuhUWlvQFRbWGdupK+00tnc2tze1NjaucHEqrW5pLG3obC4mKewlKKrjZuklqStnau0n621qLW8pbG7nqu1pbK4usbJytDVw8zQkJ6jRVldMElNRF1iVm90Xnh8W3R5TGZqT2RpXXB2X3F3TV1kcH+GobG4u8XL0dTa3uLq5e/5f5CeIzpPJD9aJT9WIzhPWWV52t/r6ent4OPl1dva0NbT2+Hiys/Wd4OIjZ2ggpKYVWZtU2VtVWlwUWVsUmZtWG1zT2NqSV5kT2JneoiLydHU3t/h2t3fusPFqLK1oK2zm6uyk6Kqj52miZegk6Kqmaewmaevoa60oq+3l6StsL7Dy9naytXZpLC1UWJnQlddTGNoYHd8YXh9coiOh52jVm1zS2BlWm50eo2UaHqBdYWNn7C4rbm/xsfN2dvf6PD1tcXNN01gJD5ZJT9XKjxTk5yv6uz04+Pi4OLg3uPh4+jm6ezuyszRdH6Bn66wiZmcQVNXQFNYSl1kRFdgRVphRlliQlNcVGduZXd9YnB1rrW50tTXy87QsLm7p7K0n62ykqOqi5ykipahhZKdhpOejJmkkZ+oobC2q7i/nKeuusTI1+HiyNfZhpeaan2CcIaLV250WW93V2x1WnB4XnN8S2BpTWJoWm90ip2igZOYiJqeydbbzdXaz9PY1tjf5Onw1uLtVml6IzxUJT5ZPU9mwsnX6Ont3d7a2t3b3uLi4eXl5+jq1tfaf4eKpLCzoK+ySVpfRFdcRVhfQlhfQ1xiQVhfRVZfb4GJcYKJUF5kmaKnyc7RwsjKsru8qba4o7G3l6mwlaevkJ6oipiigI+YhpSekaCppra9q7q/o62yv8bJ1dzfu8nLZXd5eo6Shp6iSmRoQVhgR11mR15nR11mR15nQ1pgSV9kkaWpjJ2gg5KV1dzf2+Dk193j2N3n3uLs5O36gpGkKj9WJDxVXWyA197p4+Xo1tfWztLR2Nzb3+Tl4ebp3+TopKyvjJeZrbq9c4OGUWRoS19kQVpeN1FWO1RYZHh+j6GoXG50QlBWkJueydDTv8fJrri5rLa4pLK2nKyxmquwjJ6lhZeee42UipyjlaetpLO4p7W6pLG1u8TI0tzgq7y/QlVZXHB0kqisXHR4Ok5VQVVdS19mT2NqTGBnPFZaTWZqo7e7hpOYkZmf1dzi1t7j197k1t3l2eDo6PH7rbvMM0dcKTtVgIye5+z04OHk0NHUxsjJwcXGyM3Q19/h3ubpzdXYlZ6gi5eZl6aoaXp9TmFjS2BiTGRmboSGlaWqgJCUSVpeSVdckZ6hydTYuMLFpa+xpa+xo66wn6uum6qtkKGljZ6iipuflaaqnK2wpLO2qbi7qbe6sL3Cws/Vk6WrQFJXQFRYg5ibgpeZSl5jO05TRllfS15kSl1jRF5hfZWZm62yeYOKusDG2uLo1Nzj0tvh0trf2OHl5+/3yNPhSVptMEBZo6696O7x2t3ezc7SxMTIvb/Dsba6t8DDxtHV1d/f0drasry+oa6wkKChhJOViJiZlKenp7i5n6msfoyPZXh6VWRniJeasr/FrLi7qLO0oautoausoqyuo66woq6xpLCypLGypbK0qLW2pLW1pLO0pra6prW7qbm/coaNQ1heQFVYWW5vip+fgpWXXG9xTmFjVWhqWGttcYWKhZmec4OInqqw0Nne0tvizNXdxs/VytPX2OPk5e3z2OHuaXeJQlNpvsjX5+rv1tbZxcjLvr/Cu7/Csbm7qLO2qrW4tb2/x87Q2+Pl1eDhxtHTy9TV0dnZ1Nza0NfYzNLWt8HEiZiadoWGd4aKkKCkpbO1q7W3qrS2q7W1q7O0sLe4srm7sLe6srm8tLu+s72+qLa1n66uoK+ym6uwipyiZHd7UmVqZHV7anp+g5OUmaiqmaiqkZ6ij5yhjJqgh5adipigq7e+xdDYyNPZvMfPrrrCtL/FvMbL0Nvd4unw4+r3iZeoW2x90dnn5eTt09PYxcnMvb/Bs7q6r7u7q7e3pbCyqrCzrbK1ur/C0NXY2t/i4Obl5+vn6+rn6urq3+HnwcnOmKKkg4+RhJOUl6iqqbe6sbi7sLi7tLq8uL29u76+vb69vL6+vsHDvcHEtbu8qrSxoq6tmqiokKCjcoWIXnF0bHyCgo+XmKGmtL2+x9LSzNPXxMbOu7/IvsfRv8nSxc/YzNXewcvUtsDJq7e/oa+3rrnAucPJzdbc3uXs5e35nq2+c4KT4Ofy4+Lm09LVxsrOwMHEsLa2pbGxo6+voqyuqLCyqrK0rra4t7/BvMTGytTT3OLf5Obj5Obn1drgs73Dkp2ijZmdqLW4p7e4sr2/trq+trq9uLu8vb6/vr+9vsC6vcC7vcK9vsPAtr67sbu4prKxmaenjp6hgZSYZXqBb4GKipefnaWoxMnH2uLg3OHi29zh09bc0tnhzNbeusbOsr3GrrrCqrW+pLG5n6y0qbW7vMbMzNXa2uHo4+z3rbzLhJKf6O/15eTj2dfYzM/Tvr/Csbe3p7Ozo6+voKutoauso6yuq7W2rLa3pa+wsLy7wMrH1NnXzNHSrba8l6Gqi5Wdr7nAr7m+n6utqrGzr7O2tLe4vb6+wMC/v8C8wMO6wMS8vcK7vMK7usG8t8K/qbW0nKqrhZWYgZSZfI+acoOPhJGbl5+ktr26ydLQ1Nrb1NbbxMfPucDItMDIr73Fnqy0n620oa+3naqynaqypLC2t8HIyNLX2eDm5O32t8bUkqCr7/T25uTe3drY1tXcwsLGsLa2sby8rrq6prCyoausn6mqpK6vp7Kypa+wrLm5r7u5uMC+rbW3kJuigY6ZmKOvtL3HpK20pKywqrGzsbm4tb27uL27vsK+wsXAwsS9vcC6vMG8ur+7t7+8tsC9rrq5m6mqgZGUgZOXi5mig4+be4aShZKZo7CxtMHDu8XJvMLLtr3Iq7fCpLK6prW7n661n620nKuynKqyn6y1oKyyrLW8xM3T2eDl5Oz1vs7bmqix8ff25+Xf2NTUy8vPxsjKs7q5pbGxm6iol6Kjn6qqqLS0prKyn6uroq6umqenprOyqLKyo6ywnaiun6q0srzFsrvCqrK3rbS4rba3tcC+rbe0pa6rsbq2vMK+vsC/ub28t7y7s7i4rbW1p7GwpbKxoLCwkaGki5ugl6Kpm6awhpKcf42Vmaiup7e8n6y0o623l6KumaezlqWthpacjJuik6KplaSrnq20nq20maWrprG2wcvQ1d7g4OvwwtPdnKuy8ffz5uTj1NDVw8XBvcO/uMPAr766nqyrnKeno62urLe4sby8qLKzpbCxpbCvrbi4sLq8rbW6usDHwcbLu8DCuL/Atr/Asbu8pK6uoKuql6Khl6Ggnaamoqqqra+yq6+xqa6wo6mqlp6fjJaXhpaVj6KilqeomqisqrW9sLvEqrW9laCpmaSto7C5nqu0m6ixlKGpoq+2pbW8i5yjgZKZg5SbjJ2km62zl6qulqaqrLm8wczP093e3+vuwdLanayz8ff06OXk1dHWwsPAsbazr7m2sb67pbKynKWnnqiprba4tb/Ar7i6sLq7sbm6sre6ur/CvcDExcbLxMXIu7+/ur+/vMLCrbW0kJmXgoyKh5COhY2Lh4yMjI+Ql5aYkpOUi42Og4aGdnt7b3h3aHZ1bHx7gZCQo6+xs77Ctb/Etb/EsLvAqLK3oa21n6yzoa61nquzlqOrlKSrlaatkKGoiZqhhJWciZuilaisp7a7s7/DwMvN0dvc3eruwNHamqmw7/Xy5+Tj1NDVwMG+qayqmKCej5uZiZSUlJyeoamrqLGyrLW3sLi6s7y9tru+u77Cw8TIw8PGxsXHx8fHxcbFxsjHvL++oKOii5KPiJSPnKShp6upqquqsa+vuLOztrKysK+tp6akmJmXjZOSeoWDY3FwanZ3maGktb2+usPEusPFt7/Bsru9qre6pLK2nquxmKWsmaaulaWslqeukqOqkqOqj6Cnk6asn7K2pra7rru+vsnM0dvc3uvwv9DblKOq7PLt5OLg0MzSwMC9r7GvnqSjj5qZipWVkZibo6msqbCzpKqtqK6xtLu9tru+s7e6wMPFxMbGxcfFysrI09HO1tfTxsjEhIaCgomEoKmkpKikra2qt7OyvLW1xby6x7+9w726ubWxrKmmoaKhlZyahpGPa3R1foSGsre3wcbGwMXFvcLCtbu6rbq5prW1orCzp7S8pbK7nKyzobK5maqxjZ6ljp6mlaetm66yobC1q7e7wMrN0tve3urxuMnUjJqj6e/t6Ofl09DTxcbDwcLAtLm3oqupmKGhl56errK1tru+sba5q7G0qK2xsri7uL/CvcTFw8jHxsvIz8/L1tLP2tnV2trVqamkcXZwanRvWV9dZmdmmpeXs6qpuq+twbe0vrezsqyplZORdnp5cnl4gYqJfoWHpKiqxsnHw8fDwcXDvMG/s7m3p7Szo7Gxoa+ynquzoK63nKuzmKmwlKSrhJWcgJGYhJWcj6Gnnq2yq7e8vcjM0dvf3Ofwq7vJgo2e6O/27e7s3+Dc2NrY0dPRx8nGtri1ra+tqKunrrW0s7y7s7u8rra5pa6wrLO3o6issLS3uLu9wcLDz87L19XQ3NvW3t3Y29rVrrCpc3x4R1VXLTo9YmZkqaSfrKKesKagsaqmmZiYU1tdLT4+Qk5Pdnt/rK+0xsnNy8rJxsbFv8LCsre6qrKzo62xm6esmKWskqColKOrobC3nayzkJ+mhZSbgpGYlqKtqLW/sr/HsL3EusfMzdfd2OLsn6++aHWH3+jx7/Lw5+fj4uPi3N3b0dPQwsTBuru4r7CtpaqoqrGwp66umZ6hmJ6hpquvm5+jq66xr7CysrK0zs7M1tXR2NfT2tnV4uHd4+TfztTSm6eoXGhram9vnp6anpmTlpGJnJmShYiFSVRTUWFijJeZwcXJ1dfcz9HWysnKxcXFw8bHqK2wiJCSmKOmjpmdipedkqCnlqWsobC3l6atiZifhJOajJujprS7tsPJv8zSvsvPwc/RzNfc0t7oiJmpSFhtxdDb7fHx4+Tg4ODf39/e2dnXzMzKwsLAtLSxo6ekn6Oin6Sjp6ytuLzAxcnLyc3NysvMxcXIy8rN1tbX1dXV1dXV2tra4uLh5OXj4+bl2ODim6WpeoOGk5mYjI6KfX94kJKMgIiDYGxrmKio0tve2dvg2drf19jd1NPXzc3QyczPtbu9lZ6foqyuipaZeYaKgY+UfYySg5KZhpWchpWch5adk6Kpqbe7usjJxNLVw9HUxtTVztvhyNbiaHuMM0ZerLnG7fPz4uPd2tvY2NfV1NPRz87MxcTCubi2q62qqa6qu7++zNDQztLTxsnGw8XBv8DAxsXGzMnNzc3P0dLU2Nna3d7g5OXm6Onp5+fn6e3vuMHEbHh8fImNc3x/bHJyfoWEbnl5doSGwdDQ2+Ll3d3j3d3i2dnf2NXd0tHYyszQw8nLucLCsLq7rrm7oa+xlaSnhZSYeYiOfIuShpWcj56lmqmwq7m8u8nMxNLXxtPax9Tbzt3lu83YTGJzKDtVkaCu8ff56Onk19jUzs3Lx8bExcTCvr27t7a0srWxsrayuby5tri4sbO1uLq3t7m1sLGwycjJy8nMysnMz9DU2Nnc3t/j4+To5+fq6ujr6uzv1d3he4iOX293X2x1WWRpZW5ybHh9pra70+Hi2+Hk4ODm3Nvi2dje19Tf0dDYxcbMuL7Brra2rLa3oq2unqytpLO1o7K2lqWsiZefiJeelqWsnq20rrvCvcnQwc3VwMvVw8/a0N7po7bCN09hJzxXaXiK6O308PDw397bz9DLxsfCw8PBxcXEvr6+tLm2rbKws7a1v8LBvr/Azc7P1tfZ1dbY293d3N7c3N3g3Nzl29zj2tri39/n4uHo5+Pq6Onw5Ovyq7m/ZHV8UmNqS1tiZXN6nqy0zNjf1d3j2uDm3OHn29/l19nh09Pdz9Dayc3Tv8PItLu+rLa3kp2ejZmbkZ6hj5ygm6iwlaKrkp+onqu0pLG6q7nDtsLLvMTKusLJwcvUzNvneY2eJ0BVJj5ZRVRp0tnj9vj75+fl3N3Y1tbSz8/OyMjIvr2+tru6tbu5uLy7wcTDycvKz9DRzc3Q0NHT1NbY19na1tfc2Njg2Nff1NTc2Nfg2dff2tjf293l0dngucbMiJifVGVsVGRriJeetMHJws/W0Njf1Nvi1dvi2d3l2t3m19nk0tXfz9Pby9HXxMzQvsjJtL6/sby/rru/nquxlqOrm6ixnqu0pLG6rLjBrrzGtMDKt7/Htb7Fws7Xvs7bV2t/JT5VJ0BbMkRbp6+/9/r/7vDv6Ojm4eHf2NjYy8vMwMDCur7Aur+/trq6uby7ury5ubu6vL2/wMHDx8jMzc3SycrRzM7VzM3Vx8jQycvSysvSx8jNw8jOwMnQt8PJnayzeImQdoaNmqmwq7jAuMXMwszUzNTc0djh1dvk1trl0dbiytDbw8vTusTKs73Brbe6qbO2q7a6p7O6pbO6oa22k6CpmKWuoq+4pLG6qbfAt8PMvMXNvcjRxNPeoLLCOk9lJD9XJEBcJzxWanSI6e/48Pb07O3r4eHh2NnZ0dHUx8fLu77CuL2/vsLByc3K0dLN09XS1tfY2Nnc0NHXz8/Xz9DZzNHXzNDWxsrQw8fOx8rQxcrOw8rQv8rQtcHHprW8j6GoipyjoK+2rbrCt8TMwMvUytTdztfg0Nfhz9XfzNPfx8/awMrSuMPKtsPIr7i9n6itn6mwm6evoK22qba+qLW+qrfAq7jBrbrDr7zFtb/IusTMwM3XwtTicoeaKkFYJUFcIT9bJz1ZQExjw8vW8/r57/Dv5+fo39/g2Nfb0dDVyc3Qx8vPxsvL0NPP0NLMx8rGxsfIxcbJvb3Evr7JyczUxMnPxsvRx8zSxMrPxcvQyNDTxs/UvcnOtcLJqbe/kqOqlKSrprS8r7zEtcLKv8vUydPczNXezdbfzNTeytPdxtHbwMzUu8nQu8rPvsjNvcbNusTLtMDJsr/ItMHLsb7Isb7HtsPMuMXOt8TNtr/Ju8XOw9Ldqr/PRVtxJz5YIz9cIDtZJkBdJjtTeoqZ6vP58fL27uvt6eXk4eDg3uHj3N/j09TYzM7PxsnGvb+7vL68u7y8sbS2qq6xrbG1tLm+tLq/uL/Cu8TGvcfFvcjIwcrPuMLIr7vBqLW9naqyh5SdhZKbk6GpqLW+sL3GucbPw8/YxtLbxtLbw8/ZvsvTuMXNtcLIrrvBrbu+qLW6pbG4qLW8rrvDtcLLuMTQucXRt8PPuMTQu8fSvMbUwMrWv87UvtHadYmdKkFdJ0FgIj1dHjhZIz5cJj5YPVBit8LN8vX78vH08e7t6ujo5ujp4uTn2Nrby8zLwMK/ubu4s7Wzr7Gvp6qqoaWmoKWno6irqrCzrLS2rLa2sLq4rLe2o6uxlqCmkp2kk6CojZqigI2We4iRhJGalaKrnaqzoa63rrvEt8XOvMrSusfQt8XNrLnBn6yyn6yxn62wm6mumKWsnKmyo7C5rrvEt8PPu8fTvcnVwMzYv8vWvsjXvsvXvc7WnLC8PVNqJj5eJkBiITtcHDdZIDtcJkBdKD1TY3KC3+jy8fP57+7u7u3r6evp5OXk3d3c0tPRxcXDvLy6sLKvqqypo6aln6Oim6CgmqCgnaSknqemm6WkmKOhmKOjkJmflJ6lnaiunquzmKWtlaKrlaKrlaKrlaKrmKWumKWumKWumqewo7C5prO8o7C4n6yzlKGnjJmfj52gl6Ssnqu0qre/tcLMvMjUv8vXwc3Zws7aws7awMzYvcrYuMfVtcjWYniLJT1XKUFjJD5hIDpdGzZaHDpeIT5eKkNdL0NXl6W06vD57e3w7ero6Obi4uLd3NvY1dTRxsXDvr28ubq3sLKuqq6rpamonqOjnqSioKejoaqnn6mmmqSjnqmpoaqwqrS7sr7Er7zEq7jApLG6p7S9p7S9o7C5oK22oq+4nqu0maavmaavnKmxlqOrkZ6mj5yjipecjpygm6iwqrfAtMDKvsrXxNDexNDcws7awc3Zv8vXu8fTuMfUt8nZj6O3NExmJ0JgJ0BjIjxhHjldGjVbHDlfHj1gJUBcJz5WRVVnwMnV8vT47enn5+Lf4N/Y2tnT0tHMxcTBv769ubq3srOurbGsp6ypoqemoqmkpq2nqrOuqrSxqbOyrbi4tL3CtsDGtsLIs8DIs8DIrrrErLnCrbrErLnCrLnCrrvEqrfAprO8oa63oa63n6y1lqOrjZqhl6SpqLW5r7zEtcHLucXRvcnWv8vZwc3Zv8vXvMjUucXRt8PPtsbSpbjIUmh/J0BeJUJkJD5jIDpfHTdcGTNaHTdeHzpfITtdJ0FhJzxXcH6S5enz8fDz6ejo3uHe2drV0NDLw8O/uLy8srayr7Krqa2npaqkpKuko6mjoqejqK+rqrOwqbOyrre5tb3Dt8HGtsDHtcDHtL/JtL/Ms73KsrzJsrvJrrrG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"
+local B64_WINGS = "5QAA8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8ADg9+360ADw8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADw8ADi/P7p//3jAPDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPCwAAD3///65u///+fwAPDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8PAAAOLr////9uHu7///6/MAAPDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADw8AAA8Pbu/////uEA6f/v///v+uMAAPDw8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADw8PDwAADQ9ez///////gAAOb/7+//////+vMAAADw8PDwAPDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPAA8PDwAAAAAPD17P/////v///38ADj7+/v7+/////v6/XxAAAAAAAAAPAA8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPDw8PAA8AAAAODw8ujt/////+/v////8wDwAOb/7+/v7+//////7uv86OMA8NEA8ADw8PDwAPAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8ADw8PAAAAAA4wDw1Ont7e///+/v7+/v7+//5QCgAPAA5//f7+/v79/v7//////v7Ov94gDiAAAAAPAA8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAoADwAAAA0fP16u7o7e//7+/v7+/f7+/v7+//5QDwAAAA8ADm7+/f7+/v39/f7+/v7//////8/+v59sAAoADw8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADw8ADQAOD1+/7////v/+/v7+/f39/v7+/v7///5QCwAAAAAADwAOTt7+/f7+/v39/f39/f7+/////////99/v0AADw8PAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPAAAADk/fvt///v3+/v7+/v39/f3+/v7+/v7//84wCwAAAAAAAAAOAA4ejv/+/f39/f39/Pz8/f7//////v/+////nhAAAA8PDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPDw8AAAcOLp7///79/f3+/v79/f39/f7+/v7+/v/+/o4ADwAAAAAADw8PDwsAAA4+vv7+/f38/P39/P3//v///////f7+///vv2oAAAAADwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8HAAAAAA5fzv/9/v39/f3+/v7+/v39/f39/v7+//7+rjAACw8PDw8PAAAAAAAADw8AAA5Oru7+/f38/Pv8//7//////////vz+////z0sNDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8AAA4OLj6+//79/f39/f39/f3+//39/f3+/v///u6uMAAPDwAAAAAAAA8PPj4uHQAAAAAAAA4dXLz8+/v7+vz//v/////////8/f38////35AOLwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAsADj4un/7+/fz9/Pz9/f39/f39/v38/P39/f39vl4QAAAAAAAODh4uT18fDq///+7evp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"
+
+local B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local b64map = {}
+for i = 1, 64 do b64map[string.byte(B64_CHARS, i)] = i - 1 end
+
+local function b64decode(s)
+	local pad = 0
+	if string.sub(s, -2) == "==" then pad = 2 elseif string.sub(s, -1) == "=" then pad = 1 end
+	local out = buffer.create(#s // 4 * 3 - pad)
+	local size, o = buffer.len(out), 0
+	for i = 1, #s, 4 do
+		local a, b, c, d = string.byte(s, i, i + 3)
+		local n = b64map[a] * 262144 + b64map[b] * 4096 + (b64map[c] or 0) * 64 + (b64map[d] or 0)
+		local bytes = {bit32.rshift(n, 16), bit32.band(bit32.rshift(n, 8), 255), bit32.band(n, 255)}
+		for k = 1, 3 do
+			if o < size then
+				buffer.writeu8(out, o, bytes[k])
+				o += 1
+			end
+		end
+	end
+	return out
+end
+
+local function makeImage(w, h, fill)
+	local ok, content = pcall(function()
+		local ei = AssetService:CreateEditableImage({Size = Vector2.new(w, h)})
+		local px = buffer.create(w * h * 4)
+		fill(px)
+		ei:WritePixelsBuffer(Vector2.zero, Vector2.new(w, h), px)
+		return Content.fromObject(ei)
+	end)
+	return ok and content or nil
+end
+
+local IMAGES = {}
+IMAGES.cat = makeImage(64, 64, function(px)
+	local src = b64decode(B64_CAT)
+	for y = 0, 63 do
+		for x = 0, 63 do
+			local i = y * 64 + x
+			local d = math.sqrt((x - 31.5) ^ 2 + (y - 31.5) ^ 2)
+			buffer.writeu8(px, i * 4, buffer.readu8(src, i * 3))
+			buffer.writeu8(px, i * 4 + 1, buffer.readu8(src, i * 3 + 1))
+			buffer.writeu8(px, i * 4 + 2, buffer.readu8(src, i * 3 + 2))
+			buffer.writeu8(px, i * 4 + 3, math.floor(math.clamp(31 - d, 0, 1) * 255))
+		end
+	end
+end)
+IMAGES.wings = makeImage(112, 49, function(px)
+	local src = b64decode(B64_WINGS)
+	for i = 0, 112 * 49 - 1 do
+		local v = buffer.readu8(src, i)
+		local g = bit32.rshift(v, 4) * 17
+		buffer.writeu8(px, i * 4, g)
+		buffer.writeu8(px, i * 4 + 1, g)
+		buffer.writeu8(px, i * 4 + 2, g)
+		buffer.writeu8(px, i * 4 + 3, bit32.band(v, 15) * 17)
+	end
+end)
+
+local function setImage(obj, name)
+	local id = ICON_IDS[name]
+	if id and id ~= "" then
+		obj.Image = id
+	elseif IMAGES[name] then
+		obj.ImageContent = IMAGES[name]
+	end
+end
+
+----------------------------------------------------------------
+-- ICONOS NUEVOS (se dibujan en una imagen al cargar)
+----------------------------------------------------------------
+local function rasterize(size, inside)
+	local ss = 3 -- suavizado de bordes
+	return makeImage(size, size, function(px)
+		local k = 64 / size
+		for y = 0, size - 1 do
+			for x = 0, size - 1 do
+				local hits = 0
+				for sy = 0, ss - 1 do
+					for sx = 0, ss - 1 do
+						if inside((x + (sx + 0.5) / ss) * k, (y + (sy + 0.5) / ss) * k) then
+							hits += 1
+						end
+					end
+				end
+				local o = (y * size + x) * 4
+				buffer.writeu8(px, o, 255)
+				buffer.writeu8(px, o + 1, 255)
+				buffer.writeu8(px, o + 2, 255)
+				buffer.writeu8(px, o + 3, math.floor(hits / (ss * ss) * 255))
+			end
+		end
+	end)
+end
+
+local function inPoly(pts, x, y)
+	local inside = false
+	local j = #pts
+	for i = 1, #pts do
+		local xi, yi, xj, yj = pts[i][1], pts[i][2], pts[j][1], pts[j][2]
+		if (yi > y) ~= (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi then
+			inside = not inside
+		end
+		j = i
+	end
+	return inside
+end
+local function inCircle(cx, cy, r, x, y)
+	return (x - cx) ^ 2 + (y - cy) ^ 2 <= r * r
+end
+local function inRect(x0, y0, x1, y1, x, y)
+	return x >= x0 and x <= x1 and y >= y0 and y <= y1
+end
+local function inArc(cx, cy, r, th, a0, a1, x, y) -- banda de arco (grados, y hacia abajo)
+	local d = math.sqrt((x - cx) ^ 2 + (y - cy) ^ 2)
+	if math.abs(d - r) > th / 2 then return false end
+	local a = math.deg(math.atan2(y - cy, x - cx)) % 360
+	return (a - a0) % 360 <= (a1 - a0)
+end
+
+local SHAPES = {}
+SHAPES.logo = function(x, y) -- corona
+	return inPoly({{11, 47}, {4, 27}, {14, 36}, {16.5, 21}, {24, 32}, {31.2, 8}, {38.5, 32}, {46, 21}, {48.5, 36}, {59, 27}, {52, 47}}, x, y)
+		or inCircle(4, 26, 3.6, x, y) or inCircle(16.5, 19.5, 3.3, x, y) or inCircle(31.2, 7, 3.6, x, y)
+		or inCircle(46, 19.5, 3.3, x, y) or inCircle(59, 26, 3.6, x, y)
+		or inRect(11, 51, 52, 58, x, y)
+end
+SHAPES.emote = function(x, y) -- carita feliz
+	local d = math.sqrt((x - 32) ^ 2 + (y - 32) ^ 2)
+	if d <= 30 and d >= 25.5 then return true end
+	if inCircle(23.5, 24.5, 4.2, x, y) or inCircle(40.5, 24.5, 4.2, x, y) then return true end
+	if inArc(32, 29, 15, 4.6, 30, 150, x, y) then return true end
+	local r1, r2 = math.rad(30), math.rad(150)
+	return inCircle(32 + 15 * math.cos(r1), 29 + 15 * math.sin(r1), 2.3, x, y)
+		or inCircle(32 + 15 * math.cos(r2), 29 + 15 * math.sin(r2), 2.3, x, y)
+end
+SHAPES.spin = function(x, y) -- flecha circular
+	return inArc(35, 29, 21, 8.5, 160, 440, x, y)
+		or inPoly({{15, 51}, {38, 39}, {38, 63}}, x, y)
+end
+SHAPES.jump = function(x, y) -- flecha hacia arriba con barras
+	return inPoly({{32, 4}, {59, 32}, {5, 32}}, x, y)
+		or inRect(21, 32, 43, 44, x, y)
+		or inRect(21, 46, 43, 53, x, y)
+		or inRect(21, 55, 43, 60, x, y)
+end
+SHAPES.settings = function(x, y) -- engrane
+	local dx, dy = x - 32, y - 32
+	local r = math.sqrt(dx * dx + dy * dy)
+	if r < 11 then return false end
+	if r <= 21 then return true end
+	if r <= 28 then
+		local a = math.deg(math.atan2(dy, dx)) % 45
+		local off = math.min(a, 45 - a)
+		local half = math.deg(math.asin(math.clamp((6.2 - (r - 21) * 0.25) / r, 0, 1)))
+		return off <= half
+	end
+	return false
+end
+SHAPES.fps = function(x, y) -- rayo
+	return inPoly({{43, 1}, {16, 38}, {25.5, 38}, {22, 63}, {48, 25}, {39, 25}}, x, y)
+end
+SHAPES.play = function(x, y) -- flecha
+	return inPoly({{3, 5}, {61, 32}, {3, 59}, {20, 32}}, x, y)
+end
+local function inCapsule(ax, ay, bx, by, r, x, y) -- línea gruesa con puntas redondas
+	local dx, dy = bx - ax, by - ay
+	local t = math.clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy), 0, 1)
+	local px, py = ax + dx * t - x, ay + dy * t - y
+	return px * px + py * py <= r * r
+end
+SHAPES.eye = function(x, y) -- ojo con pestañas
+	local cy, k, R = 42, 13.85, 26.85
+	local function almond(rr)
+		return inCircle(32, cy + k, rr, x, y) and inCircle(32, cy - k, rr, x, y)
+	end
+	if almond(R) and not almond(R - 4.4) then return true end
+	if inCircle(32, cy, 9.5, x, y) and not inCircle(27.5, cy - 4, 3.4, x, y) then return true end
+	for _, a in {-90, -63, -117, -38, -142} do
+		local r = math.rad(a)
+		local c, s = math.cos(r), math.sin(r)
+		if inCapsule(32 + 22 * c, cy + 22 * s, 32 + 31 * c, cy + 31 * s, 2.5, x, y) then return true end
+	end
+	return false
+end
+SHAPES.unusual = function(x, y) -- destellos
+	local function star(cx, cy, ro, ri)
+		local pts = {}
+		for k = 0, 7 do
+			local r = k % 2 == 0 and ro or ri
+			local a = math.rad(k * 45 - 90)
+			table.insert(pts, {cx + r * math.cos(a), cy + r * math.sin(a)})
+		end
+		return inPoly(pts, x, y)
+	end
+	return star(26, 37, 25, 7.5) or star(51, 13, 11, 3.6)
+end
+
+SHAPES.boost = function(x, y) -- velocímetro
+	return inArc(32, 44, 25, 7, 180, 360, x, y)
+		or inCircle(32, 44, 5.5, x, y)
+		or inCapsule(32, 44, 45, 28, 3, x, y)
+end
+
+SHAPES.sky = function(x, y) -- nube con sol
+	local function inRR(x0, y0, x1, y1, r, px, py)
+		local cx = math.clamp(px, x0 + r, x1 - r)
+		local cy = math.clamp(py, y0 + r, y1 - r)
+		return (px - cx) ^ 2 + (py - cy) ^ 2 <= r * r
+	end
+	local function nube(px, py)
+		return inCircle(19, 46, 10, px, py) or inCircle(32, 38, 13.5, px, py) or inCircle(45, 45, 10, px, py)
+			or inRR(6, 42, 56, 59, 8.5, px, py)
+	end
+	if nube(x, y) then -- solo el contorno de la nube
+		for a = 0, 330, 30 do
+			local r = math.rad(a)
+			if not nube(x + 4.5 * math.cos(r), y + 4.5 * math.sin(r)) then return true end
+		end
+		return false
+	end
+	local d2 = (x - 44) ^ 2 + (y - 25) ^ 2
+	if d2 >= 5.8 * 5.8 and d2 <= 100 then return true end
+	for _, a in {-90, -45, 0, 45, -135} do
+		local r = math.rad(a)
+		local c, s = math.cos(r), math.sin(r)
+		if inCapsule(44 + 14 * c, 25 + 14 * s, 44 + 17.5 * c, 25 + 17.5 * s, 2.2, x, y) then return true end
+	end
+	return false
+end
+
+SHAPES.strafe = function(x, y) -- flecha con líneas de velocidad
+	return inPoly({{34, 8}, {61, 32}, {34, 56}}, x, y)
+		or inRect(22, 25, 38, 39, x, y)
+		or inRect(3, 12, 26, 19, x, y)
+		or inRect(10, 28.5, 20, 35.5, x, y)
+		or inRect(3, 45, 26, 52, x, y)
+end
+
+SHAPES.hitbox = function(x, y) -- caja con esquinas
+	local t, l = 6, 18
+	return inRect(4, 4, 4 + l, 4 + t, x, y) or inRect(4, 4, 4 + t, 4 + l, x, y)
+		or inRect(60 - l, 4, 60, 4 + t, x, y) or inRect(60 - t, 4, 60, 4 + l, x, y)
+		or inRect(4, 60 - t, 4 + l, 60, x, y) or inRect(4, 60 - l, 4 + t, 60, x, y)
+		or inRect(60 - l, 60 - t, 60, 60, x, y) or inRect(60 - t, 60 - l, 60, 60, x, y)
+		or inRect(21, 21, 43, 43, x, y)
+end
+
+for name, fn in SHAPES do
+	RASTER[name] = rasterize(64, fn)
+end
+
+----------------------------------------------------------------
+-- TEXTURAS DE RESPLANDOR (difuminadas, sin fondo sólido)
+----------------------------------------------------------------
+local function roundRectDist(x, y, x0, y0, x1, y1, r)
+	local cx = math.clamp(x, x0 + r, x1 - r)
+	local cy = math.clamp(y, y0 + r, y1 - r)
+	return math.sqrt((x - cx) ^ 2 + (y - cy) ^ 2) - r
+end
+
+-- borde que brilla hacia afuera, con las esquinas redondeadas igual que el elemento
+-- (se crea una textura por cada combinación de tamaño de brillo y redondeo)
+local GLOW_Q = 0.5 -- resolución de la textura (0.5 = la mitad, el brillo es suave igual)
+local GLOW_CACHE = {}
+local function glowTex(spread, radius)
+	local key = spread .. "_" .. radius
+	local c = GLOW_CACHE[key]
+	if c then return c.tex, c.a end
+	local pad, rad = spread * GLOW_Q, radius * GLOW_Q
+	local a = math.ceil(pad + rad)
+	local n = a * 2 + 2
+	local tex = makeImage(n, n, function(px)
+		for y = 0, n - 1 do
+			for x = 0, n - 1 do
+				local d = roundRectDist(x + 0.5, y + 0.5, pad, pad, n - pad, n - pad, rad) / GLOW_Q
+				local al
+				if d >= 0 then
+					al = (1 - math.min(d / spread, 1)) ^ 2.4
+				else
+					al = math.max(0, 1 + d / 3) ^ 2 * 0.5 -- borde fino por dentro, el interior queda oscuro
+				end
+				local o = (y * n + x) * 4
+				buffer.writeu8(px, o, 255)
+				buffer.writeu8(px, o + 1, 255)
+				buffer.writeu8(px, o + 2, 255)
+				buffer.writeu8(px, o + 3, math.floor(al * 255))
+			end
+		end
+	end)
+	GLOW_CACHE[key] = {tex = tex, a = a}
+	return tex, a
+end
+
+-- luz redonda difuminada (para iconos y luz ambiental)
+local RADIAL_TEX = makeImage(64, 64, function(px)
+	for y = 0, 63 do
+		for x = 0, 63 do
+			local r = math.sqrt((x + 0.5 - 32) ^ 2 + (y + 0.5 - 32) ^ 2) / 32
+			local a = (1 - math.min(r, 1)) ^ 2
+			local o = (y * 64 + x) * 4
+			buffer.writeu8(px, o, 255)
+			buffer.writeu8(px, o + 1, 255)
+			buffer.writeu8(px, o + 2, 255)
+			buffer.writeu8(px, o + 3, math.floor(a * 255))
+		end
+	end
+end)
+
+-- resplandor exterior detrás de un elemento (no bloquea clics)
+local function addGlow(target, color, spread, transparency, parentOverride, radius)
+	local g
+	-- redondeo: el mismo que la esquina del elemento
+	local uc = target:FindFirstChildOfClass("UICorner")
+	radius = math.min(radius or (uc and uc.CornerRadius.Offset) or 0, 40)
+	local tex, a = glowTex(spread, radius)
+	if tex then
+		g = Instance.new("ImageLabel")
+		g.ImageContent = tex
+		g.ScaleType = Enum.ScaleType.Slice
+		g.SliceCenter = Rect.new(a, a, a + 2, a + 2)
+		g.SliceScale = 1 / GLOW_Q
+		g.ImageColor3 = color
+		g.ImageTransparency = transparency
+	else
+		-- respaldo: capas de borde si no se pudo crear la textura
+		g = Instance.new("Frame")
+		for i, extra in {spread * 0.35, spread * 0.7} do
+			local layer = Instance.new("Frame")
+			layer.AnchorPoint = Vector2.new(0.5, 0.5)
+			layer.Position = UDim2.fromScale(0.5, 0.5)
+			layer.Size = UDim2.new(1, -spread * 2 + extra * 2, 1, -spread * 2 + extra * 2)
+			layer.BackgroundTransparency = 1
+			layer.Parent = g
+			corner(layer, 16 + extra)
+			local s = stroke(layer, color, 3, transparency + (1 - transparency) * (i * 0.35))
+			s.Name = "GlowStroke"
+		end
+	end
+	g.Name = "Glow"
+	g.BackgroundTransparency = 1
+	g.AnchorPoint = Vector2.new(0.5, 0.5)
+	g.Position = UDim2.fromScale(0.5, 0.5)
+	g.Size = UDim2.new(1, spread * 2, 1, spread * 2)
+	g.ZIndex = 0
+	g.Active = false
+	g.Parent = parentOverride or target
+	return g
+end
+
+-- cambia la intensidad de un resplandor con transición suave
+local function glowTo(g, transparency, t)
+	if not g then return end
+	if g:IsA("ImageLabel") then
+		tween(g, {ImageTransparency = transparency}, t or 0.25)
+	else
+		for i, s in g:GetDescendants() do
+			if s:IsA("UIStroke") then tween(s, {Transparency = transparency}, t or 0.25) end
+		end
+	end
+end
+
+-- luz redonda (ImageLabel) — para iconos y luz ambiental
+local function radialLight(parent, color, size, transparency, pos)
+	local l = Instance.new("ImageLabel")
+	l.Name = "Light"
+	l.BackgroundTransparency = 1
+	l.AnchorPoint = Vector2.new(0.5, 0.5)
+	l.Position = pos or UDim2.fromScale(0.5, 0.5)
+	l.Size = size
+	l.ImageColor3 = color
+	l.ImageTransparency = transparency
+	l.ZIndex = 0
+	l.Active = false
+	if RADIAL_TEX then
+		l.ImageContent = RADIAL_TEX
+	else
+		l.ImageTransparency = 1
+	end
+	l.Parent = parent
+	return l
+end
+
+-- icono neón: icono + luz suave detrás (sin volverlo borroso)
+local function neonIcon(parent, name, size, color, glowTransparency)
+	local ic = icon(parent, name, size, color)
+	local light = radialLight(ic, color, UDim2.fromOffset(size * 2.4, size * 2.4), glowTransparency or 0.75)
+	return ic, light
+end
+
+----------------------------------------------------------------
+-- VENTANA
+----------------------------------------------------------------
+local gui = Instance.new("ScreenGui")
+gui.Name = "4P_HubUI"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = player:WaitForChild("PlayerGui")
+
+-- root: se mueve y se escala según la pantalla
+local root = Instance.new("Frame")
+root.Size = UDim2.fromOffset(WIN_W, WIN_H)
+root.AnchorPoint = Vector2.new(0.5, 0.5)
+root.Position = UDim2.fromScale(0.5, 0.5)
+root.BackgroundTransparency = 1
+root.Parent = gui
+local fitScale = Instance.new("UIScale")
+fitScale.Parent = root
+local function fit()
+	local vp = workspace.CurrentCamera.ViewportSize
+	fitScale.Scale = math.min(1, (vp.X - 40) / WIN_W, (vp.Y - 40) / WIN_H)
+end
+fit()
+workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fit)
+
+local main = Instance.new("CanvasGroup") -- recorta las esquinas redondeadas
+main.Size = UDim2.fromScale(1, 1)
+main.AnchorPoint = Vector2.new(0.5, 0.5)
+main.Position = UDim2.fromScale(0.5, 0.5)
+main.BackgroundColor3 = C.bg
+main.BackgroundTransparency = GLASS.main
+main.BorderSizePixel = 0
+main.Parent = root
+corner(main, 20)
+-- OUTER GLOW del contorno general (detrás de la ventana, sobresale un poco)
+addGlow(main, L.neon, 70, 0.62, root)   -- capa 3: luz ambiental amplia y tenue
+addGlow(main, L.outer, 38, 0.25, root)  -- capa 2: resplandor medio
+addGlow(main, L.border, 16, 0.05, root) -- capa 1: contorno intenso pegado al borde
+do
+	local s = stroke(main, L.border, 1.6, 0)
+	local g = Instance.new("UIGradient")
+	g.Rotation = 35
+	g.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, L.active),
+		ColorSequenceKeypoint.new(0.5, L.outer),
+		ColorSequenceKeypoint.new(1, L.neon),
+	})
+	g.Parent = s
+
+	-- luz ambiental violeta
+	local function glow(pos, size, transp)
+		local f = Instance.new("Frame")
+		f.AnchorPoint = Vector2.new(0.5, 0.5)
+		f.Position = pos
+		f.Size = size
+		f.BackgroundColor3 = C.grad
+		f.BackgroundTransparency = transp
+		f.BorderSizePixel = 0
+		f.ZIndex = 0
+		f.Parent = main
+		corner(f, 1000)
+		local tg = Instance.new("UIGradient")
+		tg.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(0.5, 0.2),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		tg.Parent = f
+	end
+	glow(UDim2.fromScale(0.95, 0.05), UDim2.fromOffset(520, 360), 0.93)
+	glow(UDim2.fromScale(0.6, 1.05), UDim2.fromOffset(620, 300), 0.95)
+end
+
+-- desenfoque del juego detrás mientras el hub está abierto
+local glassBlur = Instance.new("BlurEffect")
+glassBlur.Name = "4P_GlassBlur"
+glassBlur.Size = 0
+glassBlur.Parent = game:GetService("Lighting")
+local function updateBlur()
+	local on = root.Visible and root.Parent ~= nil
+	TweenService:Create(glassBlur, TweenInfo.new(0.3), {Size = on and GLASS_BLUR or 0}):Play()
+end
+root:GetPropertyChangedSignal("Visible"):Connect(updateBlur)
+gui.Destroying:Connect(function() glassBlur:Destroy() end)
+updateBlur()
+
+----------------------------------------------------------------
+-- BARRA LATERAL
+----------------------------------------------------------------
+local side = Instance.new("Frame")
+side.Size = UDim2.new(0, SIDE_W, 1, 0)
+side.BackgroundColor3 = C.side
+side.BackgroundTransparency = GLASS.side
+side.BorderSizePixel = 0
+side.Parent = main
+gradient(side, Color3.new(1, 1, 1), Color3.fromRGB(170, 150, 200), 90)
+
+local sideLine = Instance.new("Frame")
+sideLine.Size = UDim2.new(0, 1, 1, 0)
+sideLine.Position = UDim2.new(1, -1, 0, 0)
+sideLine.BackgroundColor3 = C.border
+sideLine.BackgroundTransparency = 0.4
+sideLine.BorderSizePixel = 0
+sideLine.Parent = side
+
+-- ILUMINACIÓN DE LA BARRA LATERAL
+sideLine.BackgroundColor3 = L.border
+sideLine.BackgroundTransparency = 0.3
+radialLight(side, L.neon, UDim2.new(0, 40, 1, 40), 0.72, UDim2.new(1, 0, 0.5, 0)) -- brillo del borde derecho
+
+local leftEdge = Instance.new("Frame") -- borde izquierdo iluminado
+leftEdge.Size = UDim2.new(0, 2, 1, -40)
+leftEdge.Position = UDim2.fromOffset(0, 20)
+leftEdge.BackgroundColor3 = L.neon
+leftEdge.BorderSizePixel = 0
+leftEdge.Parent = side
+do
+	local g = Instance.new("UIGradient")
+	g.Rotation = 90
+	g.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.5, 0.15),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	g.Parent = leftEdge
+end
+radialLight(side, L.neon, UDim2.new(0, 50, 1, 0), 0.65, UDim2.new(0, 0, 0.5, 0)) -- halo del borde izquierdo
+
+local bottomEdge = Instance.new("Frame") -- borde inferior con resplandor
+bottomEdge.Size = UDim2.new(1, -40, 0, 2)
+bottomEdge.Position = UDim2.new(0, 20, 1, -2)
+bottomEdge.BackgroundColor3 = L.neon
+bottomEdge.BorderSizePixel = 0
+bottomEdge.Parent = side
+do
+	local g = Instance.new("UIGradient")
+	g.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.5, 0.2),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	g.Parent = bottomEdge
+end
+radialLight(side, L.neon, UDim2.new(1.6, 0, 0, 260), 0.55, UDim2.new(0, 10, 1, 10)) -- luz ambiental abajo a la izquierda
+
+-- profundidad: sombra suave entre la barra y el contenido
+local depth = Instance.new("Frame")
+depth.Size = UDim2.new(0, 26, 1, 0)
+depth.Position = UDim2.fromOffset(SIDE_W, 0)
+depth.BackgroundColor3 = Color3.new(0, 0, 0)
+depth.BorderSizePixel = 0
+depth.Parent = main
+do
+	local g = Instance.new("UIGradient")
+	g.Transparency = NumberSequence.new(0.55, 1)
+	g.Parent = depth
+end
+
+-- encabezado (corona + nombre)
+local sideHead = Instance.new("Frame")
+sideHead.Size = UDim2.new(1, 0, 0, TOP_H)
+sideHead.BackgroundTransparency = 1
+sideHead.Parent = side
+
+local logo = neonIcon(sideHead, "logo", 34, L.neon, 0.68)
+logo.Position = UDim2.new(0, 18, 0.5, -17)
+
+local title = text(sideHead, HUB_TITLE, FONT_B, 16, C.text)
+title.Size = UDim2.new(1, -70, 0, 20)
+title.Position = UDim2.fromOffset(62, 17)
+title.TextScaled = true
+local tsc = Instance.new("UITextSizeConstraint")
+tsc.MaxTextSize = 16
+tsc.Parent = title
+local sub = text(sideHead, HUB_SUB, FONT, 13, C.sub)
+sub.Size = UDim2.new(1, -70, 0, 16)
+sub.Position = UDim2.fromOffset(62, 39)
+
+-- lista de pestañas
+local tabList = Instance.new("Frame")
+tabList.Size = UDim2.new(1, 0, 0, 412)
+tabList.Position = UDim2.fromOffset(0, TOP_H + 8)
+tabList.BackgroundTransparency = 1
+tabList.Parent = side
+padding(tabList, 14, 14, 0, 0)
+local tll = Instance.new("UIListLayout")
+tll.Padding = UDim.new(0, 4)
+tll.SortOrder = Enum.SortOrder.LayoutOrder
+tll.Parent = tabList
+
+-- tarjeta de perfil (abajo)
+local profile = Instance.new("Frame")
+profile.Size = UDim2.new(1, -28, 0, 64)
+profile.Position = UDim2.new(0, 14, 1, -78)
+profile.BackgroundColor3 = C.bg
+profile.BackgroundTransparency = 0.45
+profile.Parent = side
+corner(profile, 14)
+local profileStroke = stroke(profile, L.border, 1, 0.5)
+local profileGlow = addGlow(profile, L.secondary, 14, 0.78)
+profile.MouseEnter:Connect(function()
+	glowTo(profileGlow, 0.6)
+	tween(profileStroke, {Transparency = 0.3}, 0.25)
+end)
+profile.MouseLeave:Connect(function()
+	glowTo(profileGlow, 0.78)
+	tween(profileStroke, {Transparency = 0.5}, 0.25)
+end)
+
+local avatar = Instance.new("ImageLabel")
+avatar.Size = UDim2.fromOffset(42, 42)
+avatar.Position = UDim2.new(0, 11, 0.5, -21)
+avatar.BackgroundColor3 = C.panel
+avatar.Parent = profile
+corner(avatar, 100)
+local onlineDot = Instance.new("Frame")
+onlineDot.Size = UDim2.fromOffset(11, 11)
+onlineDot.Position = UDim2.new(1, -10, 1, -10)
+onlineDot.BackgroundColor3 = C.online
+onlineDot.Parent = avatar
+corner(onlineDot, 100)
+stroke(onlineDot, C.bg, 2, 0)
+
+local dName = text(profile, player.DisplayName, FONT_B, 15, C.text)
+dName.Size = UDim2.new(1, -70, 0, 18)
+dName.Position = UDim2.new(0, 62, 0.5, -18)
+dName.TextTruncate = Enum.TextTruncate.AtEnd
+local uName = text(profile, "@" .. player.Name, FONT, 12, C.sub)
+uName.Size = UDim2.new(1, -70, 0, 16)
+uName.Position = UDim2.new(0, 62, 0.5, 2)
+uName.TextTruncate = Enum.TextTruncate.AtEnd
+
+local function gradButton(parent, str, iconName)
+	local b = Instance.new("TextButton")
+	b.BackgroundColor3 = Color3.new(1, 1, 1)
+	b.AutoButtonColor = false
+	b.Text = ""
+	b.Parent = parent
+	corner(b, 12)
+	local g = gradient(b, C.grad, C.neon, 0)
+	local inner = Instance.new("Frame")
+	inner.AnchorPoint = Vector2.new(0.5, 0.5)
+	inner.Position = UDim2.fromScale(0.5, 0.5)
+	inner.Size = UDim2.fromOffset(0, 20)
+	inner.AutomaticSize = Enum.AutomaticSize.X
+	inner.BackgroundTransparency = 1
+	inner.Parent = b
+	local l = Instance.new("UIListLayout")
+	l.FillDirection = Enum.FillDirection.Horizontal
+	l.VerticalAlignment = Enum.VerticalAlignment.Center
+	l.Padding = UDim.new(0, 8)
+	l.SortOrder = Enum.SortOrder.LayoutOrder
+	l.Parent = inner
+	if iconName then
+		local ic = icon(inner, iconName, 16, C.white)
+		ic.LayoutOrder = 1
+	end
+	local t = text(inner, str, FONT_B, 14, C.white)
+	t.Size = UDim2.fromOffset(0, 20)
+	t.AutomaticSize = Enum.AutomaticSize.X
+	t.LayoutOrder = 2
+	b.MouseEnter:Connect(function() tween(g, {Offset = Vector2.new(0.15, 0)}) end)
+	b.MouseLeave:Connect(function() tween(g, {Offset = Vector2.new(0, 0)}) end)
+	return b, t
+end
+
+task.spawn(function()
+	local ok, img = pcall(function()
+		return Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+	end)
+	if ok then avatar.Image = img end
+end)
+
+----------------------------------------------------------------
+-- BARRA SUPERIOR (buscador + Ping / FPS / Players)
+----------------------------------------------------------------
+local top = Instance.new("Frame")
+top.Size = UDim2.new(1, -SIDE_W, 0, TOP_H)
+top.Position = UDim2.fromOffset(SIDE_W, 0)
+top.BackgroundTransparency = 1
+top.Parent = main
+
+local searchBox = Instance.new("Frame")
+searchBox.AnchorPoint = Vector2.new(0, 0.5)
+searchBox.Size = UDim2.new(0.4, 0, 0, 42)
+searchBox.Position = UDim2.new(0, 20, 0.5, 0)
+searchBox.BackgroundColor3 = C.white
+searchBox.BackgroundTransparency = GLASS.pill
+searchBox.Parent = top
+corner(searchBox, 21)
+stroke(searchBox, L.border, 1, 0.55)
+addGlow(searchBox, L.secondary, 10, 0.86)
+
+local sIcon = icon(searchBox, "search", 18, C.sub)
+sIcon.Position = UDim2.new(0, 16, 0.5, -9)
+
+local searchInput = Instance.new("TextBox")
+searchInput.Size = UDim2.new(1, -54, 1, 0)
+searchInput.Position = UDim2.fromOffset(46, 0)
+searchInput.BackgroundTransparency = 1
+searchInput.Font = FONT
+searchInput.TextSize = 14
+searchInput.TextColor3 = C.text
+searchInput.PlaceholderText = "Search..."
+searchInput.PlaceholderColor3 = C.sub
+searchInput.TextXAlignment = Enum.TextXAlignment.Left
+searchInput.ClearTextOnFocus = false
+searchInput.Text = ""
+searchInput.Parent = searchBox
+
+local statRow = Instance.new("Frame")
+statRow.AnchorPoint = Vector2.new(1, 0.5)
+statRow.Size = UDim2.new(0, 0, 0, 40)
+statRow.AutomaticSize = Enum.AutomaticSize.X
+statRow.Position = UDim2.new(1, -84, 0.5, 0)
+statRow.BackgroundTransparency = 1
+statRow.Parent = top
+local srl = Instance.new("UIListLayout")
+srl.FillDirection = Enum.FillDirection.Horizontal
+srl.VerticalAlignment = Enum.VerticalAlignment.Center
+srl.HorizontalAlignment = Enum.HorizontalAlignment.Right
+srl.Padding = UDim.new(0, 8)
+srl.SortOrder = Enum.SortOrder.LayoutOrder
+srl.Parent = statRow
+
+local function statPill(order, iconName, str)
+	local p = Instance.new("Frame")
+	p.Size = UDim2.fromOffset(0, 40)
+	p.AutomaticSize = Enum.AutomaticSize.X
+	p.BackgroundColor3 = C.white
+	p.BackgroundTransparency = GLASS.pill
+	p.LayoutOrder = order
+	p.Parent = statRow
+	corner(p, 12)
+	stroke(p, L.border, 1.2, 0.45)
+	padding(p, 12, 12)
+	local l = Instance.new("UIListLayout")
+	l.FillDirection = Enum.FillDirection.Horizontal
+	l.VerticalAlignment = Enum.VerticalAlignment.Center
+	l.Padding = UDim.new(0, 8)
+	l.SortOrder = Enum.SortOrder.LayoutOrder
+	l.Parent = p
+	local ic = neonIcon(p, iconName, 17, L.neon, 0.8)
+	ic.LayoutOrder = 1
+	local t = text(p, str, FONT, 13, C.sub)
+	t.Size = UDim2.fromOffset(0, 40)
+	t.AutomaticSize = Enum.AutomaticSize.X
+	t.LayoutOrder = 2
+	return t
+end
+
+local pingText = statPill(1, "ping", "-- ms")
+local fpsText = statPill(2, "fps", "-- FPS")
+local playersText = statPill(3, "players", "-- Players")
+
+-- actualiza Ping, FPS y jugadores cada medio segundo
+do
+	local frames, elapsed = 0, 0
+	RunService.RenderStepped:Connect(function(dt)
+		frames += 1
+		elapsed += dt
+	end)
+	task.spawn(function()
+		while gui.Parent do
+			task.wait(0.5)
+			if elapsed > 0 then
+				fpsText.Text = math.round(frames / elapsed) .. " FPS"
+			end
+			frames, elapsed = 0, 0
+			local ok, ping = pcall(function()
+				return Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+			end)
+			if not ok then ping = player:GetNetworkPing() * 2000 end
+			pingText.Text = math.round(ping) .. " ms"
+			playersText.Text = #Players:GetPlayers() .. " / " .. Players.MaxPlayers .. " Players"
+		end
+	end)
+end
+
+local function topButton(iconName, xOffset)
+	local b = Instance.new("TextButton")
+	b.AnchorPoint = Vector2.new(0, 0.5)
+	b.Size = UDim2.fromOffset(30, 30)
+	b.Position = UDim2.new(1, xOffset, 0.5, 0)
+	b.BackgroundTransparency = 1
+	b.Text = ""
+	b.Parent = top
+	local ic = icon(b, iconName, 15, C.sub)
+	ic.Position = UDim2.fromOffset(7, 7)
+	b.MouseEnter:Connect(function() for _, f in ic:GetDescendants() do if f:IsA("Frame") then tween(f, {BackgroundColor3 = C.neon}) end end end)
+	b.MouseLeave:Connect(function() for _, f in ic:GetDescendants() do if f:IsA("Frame") then tween(f, {BackgroundColor3 = C.sub}) end end end)
+	return b
+end
+
+local minBtn = topButton("minimize", -76)
+local closeBtn = topButton("close", -42)
+
+-- el buscador ocupa el espacio que dejan Ping / FPS / Players
+local function fitSearch()
+	local statsW = statRow.AbsoluteSize.X / fitScale.Scale
+	searchBox.Size = UDim2.new(1, -(statsW + 84 + 20 + 14), 0, 42)
+end
+statRow:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitSearch)
+fitScale:GetPropertyChangedSignal("Scale"):Connect(fitSearch)
+task.defer(fitSearch)
+
+----------------------------------------------------------------
+-- CONTENIDO
+----------------------------------------------------------------
+local pages = Instance.new("Frame")
+pages.Size = UDim2.new(1, -SIDE_W, 1, -TOP_H)
+pages.Position = UDim2.fromOffset(SIDE_W, TOP_H)
+pages.BackgroundTransparency = 1
+pages.Parent = main
+
+-- "This tab is Empty"
+local emptyState = Instance.new("Frame")
+emptyState.Size = UDim2.fromOffset(200, 90)
+emptyState.AnchorPoint = Vector2.new(0.5, 0.5)
+emptyState.Position = UDim2.fromScale(0.5, 0.5)
+emptyState.BackgroundTransparency = 1
+emptyState.Visible = false
+emptyState.ZIndex = 5
+emptyState.Parent = pages
+local sadFace = icon(emptyState, "sad", 44, C.sub)
+sadFace.AnchorPoint = Vector2.new(0.5, 0)
+sadFace.Position = UDim2.fromScale(0.5, 0)
+local emptyText = text(emptyState, "This tab is Empty", FONT, 15, C.sub)
+emptyText.Size = UDim2.new(1, 0, 0, 20)
+emptyText.Position = UDim2.fromOffset(0, 56)
+emptyText.TextXAlignment = Enum.TextXAlignment.Center
+
+----------------------------------------------------------------
+-- PESTAÑAS
+----------------------------------------------------------------
+local tabs = {}
+local onSelect -- se define más abajo (mueve las tarjetas entre Dashboard y Misc)
+
+local function selectTab(tab)
+	for _, t in tabs do
+		local active = t == tab
+		t.active = active
+		t.page.Visible = active
+		tween(t.button, {BackgroundTransparency = active and 0.15 or 1}, 0.25)
+		tween(t.label, {TextColor3 = active and C.white or C.sub, TextStrokeTransparency = active and 0.82 or 1}, 0.25)
+		t.bar.Visible = active
+		t.barLight.Visible = active
+		t.stroke.Enabled = active
+		glowTo(t.glow, active and 0.35 or 1)
+		glowTo(t.iconLight, active and 0.45 or 0.8)
+	end
+	if onSelect then onSelect(tab) end
+	emptyState.Visible = not tab.hasContent and tab.order == 0
+end
+
+local function newTab(name, iconName)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, 0, 0, 42)
+	b.BackgroundColor3 = C.panel
+	b.BackgroundTransparency = 1
+	b.AutoButtonColor = false
+	b.Text = ""
+	b.LayoutOrder = #tabs + 1
+	b.Parent = tabList
+	corner(b, 12)
+	local st = stroke(b, L.active, 1.2, 0.05)
+	st.Enabled = false
+	gradient(b, Color3.new(1, 1, 1), Color3.fromRGB(150, 120, 190), 0)
+	local glow = addGlow(b, L.active, 18, 1) -- resplandor exterior (solo en el activo)
+
+	-- línea neón al borde izquierdo de la barra
+	local bar = Instance.new("Frame")
+	bar.Size = UDim2.fromOffset(4, 30)
+	bar.Position = UDim2.new(0, -14, 0.5, -15)
+	bar.BackgroundColor3 = C.neon
+	bar.BorderSizePixel = 0
+	bar.Visible = false
+	bar.Parent = b
+	corner(bar, 2)
+	local barLight = radialLight(b, L.neon, UDim2.fromOffset(26, 64), 0.35, UDim2.new(0, -12, 0.5, 0))
+	barLight.Visible = false
+
+	local ic, iconLight = neonIcon(b, iconName, 20, L.neon, 0.8)
+	ic.Position = UDim2.new(0, 14, 0.5, -10)
+
+	local l = text(b, name, FONT, 15, C.sub)
+	l.Size = UDim2.new(1, -56, 1, 0)
+	l.Position = UDim2.fromOffset(50, 0)
+	l.TextStrokeColor3 = L.neon
+	l.TextStrokeTransparency = 1
+
+	local page = Instance.new("ScrollingFrame")
+	page.Size = UDim2.fromScale(1, 1)
+	page.BackgroundTransparency = 1
+	page.BorderSizePixel = 0
+	page.ScrollBarThickness = 3
+	page.ScrollBarImageColor3 = C.accent
+	page.CanvasSize = UDim2.new()
+	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	page.Visible = false
+	page.Parent = pages
+	padding(page, 18, 18, 12, 18) -- espacio arriba para que el resplandor no se corte
+	local list = Instance.new("UIListLayout")
+	list.Padding = UDim.new(0, 14)
+	list.SortOrder = Enum.SortOrder.LayoutOrder
+	list.Parent = page
+
+	local tab = {name = name, button = b, label = l, bar = bar, barLight = barLight, stroke = st, page = page, order = 0,
+		glow = glow, iconLight = iconLight}
+	table.insert(tabs, tab)
+	-- al pasar el cursor: más luz, con transición suave
+	b.MouseEnter:Connect(function()
+		if tab.active then
+			glowTo(glow, 0.15)
+			tween(b, {BackgroundTransparency = 0.05}, 0.25)
+		else
+			glowTo(glow, 0.78)
+			glowTo(iconLight, 0.6)
+			tween(b, {BackgroundTransparency = 0.6}, 0.25)
+		end
+	end)
+	b.MouseLeave:Connect(function()
+		if tab.active then
+			glowTo(glow, 0.35)
+			tween(b, {BackgroundTransparency = 0.15}, 0.25)
+		else
+			glowTo(glow, 1)
+			glowTo(iconLight, 0.8)
+			tween(b, {BackgroundTransparency = 1}, 0.25)
+		end
+	end)
+	b.MouseButton1Click:Connect(function() selectTab(tab) end)
+	return tab
+end
+
+-- filtro del buscador
+searchInput:GetPropertyChangedSignal("Text"):Connect(function()
+	local q = string.lower(searchInput.Text)
+	for _, t in tabs do
+		t.button.Visible = q == "" or string.find(string.lower(t.name), q, 1, true) ~= nil
+	end
+end)
+
+----------------------------------------------------------------
+-- CONTROLES
+----------------------------------------------------------------
+local function nextOrder(tab)
+	tab.order += 1
+	return tab.order
+end
+
+local function rowFrame(tab, height)
+	local f = Instance.new("Frame")
+	f.Size = UDim2.new(1, 0, 0, height or 46)
+	f.BackgroundColor3 = C.white
+	f.BackgroundTransparency = GLASS.row
+	f.BorderSizePixel = 0
+	f.LayoutOrder = nextOrder(tab)
+	f.Parent = tab.page
+	corner(f, 12)
+	stroke(f, C.border, 1, 0.5)
+	return f
+end
+
+local function rowLabel(f, str, rightSpace)
+	local l = text(f, str, FONT_B, 14, C.text)
+	l.Size = UDim2.new(1, -(rightSpace or 70), 1, 0)
+	l.Position = UDim2.fromOffset(16, 0)
+	l.TextTruncate = Enum.TextTruncate.AtEnd
+	return l
+end
+
+local function toggle(tab, str, default, callback)
+	local f = rowFrame(tab)
+	rowLabel(f, str)
+
+	local sw = Instance.new("TextButton")
+	sw.Size = UDim2.fromOffset(44, 24)
+	sw.Position = UDim2.new(1, -58, 0.5, -12)
+	sw.AutoButtonColor = false
+	sw.Text = ""
+	sw.Parent = f
+	corner(sw, 12)
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.fromOffset(20, 20)
+	knob.BackgroundColor3 = C.white
+	knob.BorderSizePixel = 0
+	knob.Parent = sw
+	corner(knob, 10)
+
+	local state = default
+	local function set(v, instant)
+		state = v
+		local t = instant and 0 or 0.15
+		tween(sw, {BackgroundColor3 = v and C.accent or C.off}, t)
+		tween(knob, {Position = v and UDim2.fromOffset(22, 2) or UDim2.fromOffset(2, 2)}, t)
+		callback(v)
+	end
+	sw.MouseButton1Click:Connect(function() set(not state) end)
+	set(default, true)
+	return function(v) set(v) end, f -- set (para cambiarlo desde código) y la fila
+end
+
+local function slider(tab, str, min, max, default, decimals, callback)
+	local f = rowFrame(tab)
+	rowLabel(f, str, 240)
+
+	local track = Instance.new("Frame")
+	track.Size = UDim2.fromOffset(110, 5)
+	track.Position = UDim2.new(1, -128, 0.5, -2)
+	track.BackgroundColor3 = C.off
+	track.BorderSizePixel = 0
+	track.Parent = f
+	corner(track, 3)
+
+	local fill = Instance.new("Frame")
+	fill.BackgroundColor3 = C.white
+	fill.BorderSizePixel = 0
+	fill.Parent = track
+	corner(fill, 3)
+	gradient(fill, C.grad, C.neon, 0)
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.fromOffset(14, 14)
+	knob.AnchorPoint = Vector2.new(0.5, 0.5)
+	knob.BackgroundColor3 = C.white
+	knob.BorderSizePixel = 0
+	knob.ZIndex = 2
+	knob.Parent = track
+	corner(knob, 7)
+
+	local valueLbl = text(f, "", FONT_B, 13, C.sub)
+	valueLbl.Size = UDim2.fromOffset(50, 46)
+	valueLbl.Position = UDim2.new(1, -190, 0, 0)
+	valueLbl.TextXAlignment = Enum.TextXAlignment.Right
+
+	local mult = 10 ^ decimals
+	local function set(v)
+		v = math.clamp(math.round(v * mult) / mult, min, max)
+		local a = (v - min) / (max - min)
+		fill.Size = UDim2.fromScale(a, 1)
+		knob.Position = UDim2.fromScale(a, 0.5)
+		valueLbl.Text = string.format("%." .. decimals .. "f", v)
+		callback(v)
+	end
+
+	local dragging = false
+	local function fromX(x)
+		local a = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+		set(min + (max - min) * a)
+	end
+
+	local hit = Instance.new("TextButton")
+	hit.Size = UDim2.new(1, 16, 0, 24)
+	hit.Position = UDim2.new(0, -8, 0.5, -12)
+	hit.BackgroundTransparency = 1
+	hit.Text = ""
+	hit.ZIndex = 3
+	hit.Parent = track
+
+	hit.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			fromX(input.Position.X)
+		end
+	end)
+	UIS.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.Touch) then
+			fromX(input.Position.X)
+		end
+	end)
+	UIS.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+
+	set(default)
+end
+
+local function input(tab, str, default, callback)
+	local f = rowFrame(tab)
+	rowLabel(f, str, 190)
+
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.fromOffset(160, 32)
+	box.Position = UDim2.new(1, -170, 0.5, -16)
+	box.BackgroundColor3 = C.bg
+	box.BackgroundTransparency = GLASS.field
+	box.Font = FONT_B
+	box.TextSize = 13
+	box.TextColor3 = C.text
+	box.PlaceholderText = "--"
+	box.PlaceholderColor3 = C.sub
+	box.ClearTextOnFocus = false
+	box.TextXAlignment = Enum.TextXAlignment.Left
+	box.Text = default or ""
+	box.Parent = f
+	corner(box, 10)
+	stroke(box)
+	padding(box, 12, 12)
+
+	box.FocusLost:Connect(function()
+		callback(box.Text)
+	end)
+	callback(box.Text)
+	return box
+end
+
+local function button(tab, str, callback)
+	local b, t = gradButton(tab.page, str)
+	b.Size = UDim2.new(1, 0, 0, 44)
+	b.LayoutOrder = nextOrder(tab)
+	b.MouseButton1Click:Connect(callback)
+	return b, t
+end
+
+-- tarjeta de función (icono + título + descripción + flecha, se despliega)
+local function featureCard(tab, iconName, titleStr, descStr)
+	local HEADER_H = 82
+	local holder = Instance.new("Frame")
+	holder.Size = UDim2.new(1, 0, 0, HEADER_H)
+	holder.BackgroundColor3 = C.side
+	holder.BackgroundTransparency = GLASS.card
+	holder.LayoutOrder = nextOrder(tab)
+	holder.Parent = tab.page
+	corner(holder, 16)
+	local cardStroke = stroke(holder, L.border, 1, 0.45)
+	local cardGlow = addGlow(holder, L.secondary, 16, 0.72) -- resplandor suave detrás
+	gradient(holder, Color3.fromRGB(255, 255, 255), Color3.fromRGB(120, 100, 160), 0)
+
+	local header = Instance.new("TextButton")
+	header.Size = UDim2.new(1, 0, 0, HEADER_H)
+	header.BackgroundTransparency = 1
+	header.AutoButtonColor = false
+	header.Text = ""
+	header.LayoutOrder = 0
+	header.Parent = holder
+
+	local ic = neonIcon(header, iconName, 36, L.neon, 0.72)
+	ic.Position = UDim2.new(0, 28, 0.5, -18)
+
+	local t1 = text(header, titleStr, FONT_B, 19, C.text)
+	t1.Size = UDim2.new(1, -150, 0, 24)
+	t1.Position = UDim2.fromOffset(92, 17)
+	local t2 = text(header, descStr, FONT, 14, C.sub)
+	t2.Size = UDim2.new(1, -150, 0, 18)
+	t2.Position = UDim2.fromOffset(92, 44)
+
+	local arrow = icon(header, "chevron", 18, C.accent)
+	arrow.AnchorPoint = Vector2.new(0.5, 0.5)
+	arrow.Position = UDim2.new(1, -36, 0.5, 0)
+
+	local content = Instance.new("Frame")
+	content.Size = UDim2.new(1, 0, 0, 0)
+	content.Position = UDim2.fromOffset(0, HEADER_H)
+	content.BackgroundTransparency = 1
+	content.ClipsDescendants = true
+	content.Parent = holder
+	-- la tarjeta crece con el contenido
+	content:GetPropertyChangedSignal("Size"):Connect(function()
+		holder.Size = UDim2.new(1, 0, 0, HEADER_H + content.Size.Y.Offset)
+	end)
+	-- al pasar el cursor: un poco más de luz
+	header.MouseEnter:Connect(function()
+		glowTo(cardGlow, 0.5)
+		tween(cardStroke, {Transparency = 0.2}, 0.25)
+	end)
+	header.MouseLeave:Connect(function()
+		glowTo(cardGlow, 0.72)
+		tween(cardStroke, {Transparency = 0.45}, 0.25)
+	end)
+	padding(content, 16, 16, 0, 0)
+	local cl = Instance.new("UIListLayout")
+	cl.Padding = UDim.new(0, 8)
+	cl.SortOrder = Enum.SortOrder.LayoutOrder
+	cl.Parent = content
+
+	local open = false
+	local OPEN_TIME = 0.3
+	local function fullHeight()
+		return cl.AbsoluteContentSize.Y + 16
+	end
+	local function animate()
+		local info = TweenInfo.new(OPEN_TIME, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+		TweenService:Create(content, info, {Size = UDim2.new(1, 0, 0, open and fullHeight() or 0)}):Play()
+		TweenService:Create(arrow, info, {Rotation = open and 180 or 0}):Play()
+	end
+	header.MouseButton1Click:Connect(function()
+		open = not open
+		animate()
+	end)
+	cl:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		if open then content.Size = UDim2.new(1, 0, 0, fullHeight()) end
+	end)
+
+	return {page = content, order = 0, holder = holder}
+end
+
+-- botón de tecla: haz clic y presiona la tecla nueva (Escape cancela)
+local listeningKey = false -- true mientras eliges una tecla nueva
+local function keyButton(row, key, onChange)
+	local b = Instance.new("TextButton")
+	b.AnchorPoint = Vector2.new(0, 0.5)
+	b.Size = UDim2.fromOffset(0, 26)
+	b.AutomaticSize = Enum.AutomaticSize.X
+	b.BackgroundColor3 = C.bg
+	b.BackgroundTransparency = GLASS.field
+	b.AutoButtonColor = false
+	b.Font = FONT_B
+	b.TextSize = 12
+	b.TextColor3 = C.text
+	b.Text = key.Name
+	b.Parent = row
+	corner(b, 8)
+	stroke(b)
+	padding(b, 10, 10)
+
+	-- va justo al lado del nombre de la opción
+	local label = row:FindFirstChildWhichIsA("TextLabel")
+	local function place()
+		local x = label and (label.Position.X.Offset + label.TextBounds.X + 10) or 16
+		b.Position = UDim2.new(0, x, 0.5, 0)
+	end
+	place()
+	if label then label:GetPropertyChangedSignal("TextBounds"):Connect(place) end
+
+	local waiting = false
+	b.MouseButton1Click:Connect(function()
+		if waiting then return end
+		waiting, listeningKey = true, true
+		b.Text = "..."
+		b.TextColor3 = C.neon
+		local conn
+		conn = UIS.InputBegan:Connect(function(inp)
+			if inp.UserInputType ~= Enum.UserInputType.Keyboard then return end
+			conn:Disconnect()
+			if inp.KeyCode ~= Enum.KeyCode.Escape then
+				key = inp.KeyCode
+				onChange(key)
+			end
+			b.Text = key.Name
+			b.TextColor3 = C.text
+			waiting = false
+			task.defer(function() listeningKey = false end) -- que esa misma tecla no active nada
+		end)
+	end)
+	return b
+end
+
+----------------------------------------------------------------
+-- PESTAÑAS Y CONTENIDO
+----------------------------------------------------------------
+local tDash = newTab("Dashboard", "dashboard")
+local tHome = newTab("Home", "home")
+local tMisc = newTab("Misc", "misc")
+local tVisuals = newTab("Visuals", "eye")
+local tHitbox = newTab("Hitbox Expander", "hitbox")
+local tBoost = newTab("FPS Boost", "boost")
+local tSkies = newTab("Skies", "sky")
+local tSettings = newTab("Settings", "settings")
+
+-- HERO BANNER -------------------------------------------------
+local heroWrap = Instance.new("Frame") -- contiene el resplandor (fuera del recorte)
+heroWrap.Size = UDim2.new(1, 0, 0, 220)
+heroWrap.BackgroundTransparency = 1
+heroWrap.LayoutOrder = nextOrder(tDash)
+heroWrap.Parent = tDash.page
+addGlow(heroWrap, L.outer, 22, 0.55, nil, 18)
+
+local hero = Instance.new("CanvasGroup")
+hero.Size = UDim2.fromScale(1, 1)
+hero.BackgroundTransparency = 1
+hero.Parent = heroWrap
+corner(hero, 18)
+stroke(hero, L.border, 1.2, 0.1)
+
+local heroBg = Instance.new("Frame") -- fondo con degradado
+heroBg.Size = UDim2.fromScale(1, 1)
+heroBg.BackgroundColor3 = C.white
+heroBg.BorderSizePixel = 0
+heroBg.Parent = hero
+gradient(heroBg, C.side, C.panel, 0)
+if HERO_IMAGE ~= "" then
+	local bgImg = Instance.new("ImageLabel") -- tu imagen de fondo
+	bgImg.Size = UDim2.fromScale(1, 1)
+	bgImg.BackgroundTransparency = 1
+	bgImg.ScaleType = Enum.ScaleType.Crop
+	bgImg.Image = HERO_IMAGE
+	bgImg.Parent = hero
+end
+
+-- brillo violeta detrás del personaje
+local heroGlow = Instance.new("Frame")
+heroGlow.AnchorPoint = Vector2.new(0.5, 0.5)
+heroGlow.Position = UDim2.new(1, -140, 0.55, 0)
+heroGlow.Size = UDim2.fromOffset(340, 340)
+heroGlow.BackgroundColor3 = C.neon
+heroGlow.BackgroundTransparency = 0.55
+heroGlow.Parent = hero
+corner(heroGlow, 1000)
+do
+	local g = Instance.new("UIGradient")
+	g.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.5, 0.25),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	g.Parent = heroGlow
+end
+
+-- sombra para que el texto se lea
+local heroShade = Instance.new("Frame")
+heroShade.Size = UDim2.fromScale(1, 1)
+heroShade.BackgroundColor3 = C.bg
+heroShade.BorderSizePixel = 0
+heroShade.Parent = hero
+do
+	local g = Instance.new("UIGradient")
+	g.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.15),
+		NumberSequenceKeypoint.new(0.55, 0.75),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	g.Parent = heroShade
+end
+
+-- partículas moradas que suben
+local particles = {}
+for i = 1, 16 do
+	local pt = Instance.new("Frame")
+	local size = math.random(2, 4)
+	pt.Size = UDim2.fromOffset(size, size)
+	pt.BackgroundColor3 = i % 3 == 0 and C.white or C.neon
+	pt.BackgroundTransparency = math.random(20, 60) / 100
+	pt.BorderSizePixel = 0
+	pt.Parent = hero
+	corner(pt, 10)
+	particles[i] = {f = pt, x = math.random(35, 100) / 100, y = math.random(), speed = math.random(6, 16) / 100}
+end
+RunService.RenderStepped:Connect(function(dt)
+	if not (root.Visible and tDash.page.Visible) then return end
+	for _, p in particles do
+		p.y -= p.speed * dt
+		if p.y < -0.05 then
+			p.y = 1.05
+			p.x = math.random(35, 100) / 100
+		end
+		p.f.Position = UDim2.fromScale(p.x, p.y)
+	end
+end)
+
+local heroSmall = text(hero, HUB_TITLE, FONT_B, 16, C.neon)
+heroSmall.Size = UDim2.fromOffset(300, 20)
+heroSmall.Position = UDim2.fromOffset(28, 24)
+
+local heroTitle = text(hero, "Welcome to the\n" .. HUB_NAME .. ' <font color="#C735FA">Hub</font>', FONT_X, 32, C.text)
+heroTitle.RichText = true
+heroTitle.Size = UDim2.new(0.7, 0, 0, 76)
+heroTitle.Position = UDim2.fromOffset(28, 48)
+heroTitle.TextYAlignment = Enum.TextYAlignment.Top
+heroTitle.LineHeight = 1
+
+local heroDesc = text(hero, "Enhance your Roblox experience.", FONT, 15, C.sub)
+heroDesc.Size = UDim2.fromOffset(320, 20)
+heroDesc.Position = UDim2.fromOffset(28, 128)
+
+local exploreBtn = gradButton(hero, "Explore Features", "play")
+exploreBtn.Size = UDim2.fromOffset(186, 42)
+exploreBtn.Position = UDim2.fromOffset(28, 160)
+
+-- badge de versión
+local verBadge = Instance.new("Frame")
+verBadge.AnchorPoint = Vector2.new(1, 0)
+verBadge.Position = UDim2.new(1, -16, 0, 16)
+verBadge.Size = UDim2.fromOffset(0, 32)
+verBadge.AutomaticSize = Enum.AutomaticSize.X
+verBadge.BackgroundColor3 = C.bg
+verBadge.BackgroundTransparency = 0.35
+verBadge.Parent = hero
+corner(verBadge, 16)
+stroke(verBadge)
+padding(verBadge, 12, 14)
+do
+	local l = Instance.new("UIListLayout")
+	l.FillDirection = Enum.FillDirection.Horizontal
+	l.VerticalAlignment = Enum.VerticalAlignment.Center
+	l.Padding = UDim.new(0, 7)
+	l.SortOrder = Enum.SortOrder.LayoutOrder
+	l.Parent = verBadge
+	local ic = neonIcon(verBadge, "logo", 16, L.neon, 0.7)
+	ic.LayoutOrder = 1
+	local t = text(verBadge, VERSION_TEXT, FONT_B, 15, C.text)
+	t.Size = UDim2.fromOffset(0, 32)
+	t.AutomaticSize = Enum.AutomaticSize.X
+	t.LayoutOrder = 2
+end
+
+-- TARJETAS DE FUNCIONES ----------------------------------------
+local emoteChanger = featureCard(tVisuals, "emote", "Emote Changer", "Change your emotes easily.")
+local unusualChanger = featureCard(tVisuals, "unusual", "Unusual Changer", "Swap your unusual effects.")
+local spin = featureCard(tDash, "spin", "Spin Emote", "Spin your emote with style.")
+local autoJump = featureCard(tDash, "jump", "Auto Jump", "Automatically jump.")
+local airStrafe = featureCard(tDash, "strafe", "Air Strafe", "Change your air strafe acceleration.")
+local featureHolders = {spin.holder, autoJump.holder, airStrafe.holder}
+
+exploreBtn.MouseButton1Click:Connect(function()
+	TweenService:Create(tDash.page, TweenInfo.new(0.4, Enum.EasingStyle.Quint), {
+		CanvasPosition = Vector2.new(0, hero.AbsoluteSize.Y / fitScale.Scale + 14),
+	}):Play()
+end)
+
+-- las tarjetas también se ven en Misc (se mueven según la pestaña)
+tMisc.hasContent = true
+onSelect = function(tab)
+	local target = (tab == tMisc) and tMisc.page or tDash.page
+	for _, h in featureHolders do
+		h.Parent = target
+	end
+end
+
+-- Emote Changer
+local name1 = "" -- emote que tienes ahora
+local name2 = "" -- emote por el que lo cambias
+
+input(emoteChanger, "Current Emote", name1, function(v) name1 = v end)
+input(emoteChanger, "New Emote", name2, function(v) name2 = v end)
+
+local function toggleNames(r)
+	for _, obj in ipairs(r:GetDescendants()) do
+		if obj.Name == name1 then
+			obj.Name = name2
+		elseif obj.Name == name2 then
+			obj.Name = name1
+		end
+	end
+end
+
+button(emoteChanger, "Change Emotes", function()
+	if name1 == "" or name2 == "" or name1 == name2 then return end
+	toggleNames(player)
+	toggleNames(game:GetService("Workspace"))
+	toggleNames(game:GetService("ReplicatedStorage"))
+end)
+
+-- Unusual Changer: intercambia los nombres de dos cosméticos (solo visual)
+local unusual1 = "" -- unusual que tienes ahora (ej: EnergizedRed)
+local unusual2 = "" -- unusual por el que lo cambias (ej: AngelicRedemption)
+
+input(unusualChanger, "Current Unusual", unusual1, function(v) unusual1 = v end)
+input(unusualChanger, "New Unusual", unusual2, function(v) unusual2 = v end)
+
+local unusualBtn, unusualLbl
+unusualBtn, unusualLbl = button(unusualChanger, "Change Unusuals", function()
+	if unusual1 == "" or unusual2 == "" or unusual1 == unusual2 then return end
+	local items = game:GetService("ReplicatedStorage"):FindFirstChild("Items")
+	local cosmetics = items and items:FindFirstChild("Cosmetics")
+	local obj1 = cosmetics and cosmetics:FindFirstChild(unusual1)
+	local obj2 = cosmetics and cosmetics:FindFirstChild(unusual2)
+	if obj1 and obj2 then
+		obj1.Name = unusual2
+		obj2.Name = unusual1
+		unusualLbl.Text = "Swapped!"
+	else
+		unusualLbl.Text = "Not found"
+	end
+	task.delay(1.5, function() unusualLbl.Text = "Change Unusuals" end)
+end)
+
+-- Spin Emote (giro 360°): hace girar tu personaje sin importar la animación
+local SPIN_VUELTAS_EN_100 = 10        -- vueltas por segundo con velocidad 100
+local SPIN_TECLA = Enum.KeyCode.G     -- tecla para encender/apagar
+local SPIN_SENTIDO = 1                -- 1 = antihorario, -1 = horario
+
+local spinActivo, spinVel = false, 50
+local spinHum, spinRaiz
+local spinAutoRotate = true
+
+local function spinPersonaje(char)
+	spinHum = char:WaitForChild("Humanoid")
+	spinRaiz = char:WaitForChild("HumanoidRootPart")
+	spinAutoRotate = spinHum.AutoRotate
+	if spinActivo then
+		spinHum.AutoRotate = false
+	end
+end
+if player.Character then
+	task.spawn(spinPersonaje, player.Character)
+end
+player.CharacterAdded:Connect(spinPersonaje)
+
+local setSpin, spinRow = toggle(spin, "Spin 360°", false, function(v)
+	if v == spinActivo then return end
+	spinActivo = v
+	if spinHum then
+		if v then
+			spinAutoRotate = spinHum.AutoRotate
+			spinHum.AutoRotate = false -- para que el Humanoid no frene el giro
+		else
+			spinHum.AutoRotate = spinAutoRotate
+		end
+	end
+end)
+keyButton(spinRow, SPIN_TECLA, function(k) SPIN_TECLA = k end)
+
+slider(spin, "Spin Speed", 0, 100, spinVel, 0, function(v)
+	spinVel = v
+end)
+
+UIS.InputBegan:Connect(function(inp, gp)
+	if gp or hubClosed or listeningKey then return end
+	if inp.KeyCode == SPIN_TECLA then
+		setSpin(not spinActivo)
+	end
+end)
+
+RunService.PreSimulation:Connect(function(dt)
+	if not spinActivo or spinVel <= 0 then return end
+	if not (spinHum and spinRaiz and spinRaiz.Parent) then return end
+	if spinHum.Health <= 0 or spinHum.Sit then return end -- no girar muerto ni sentado
+	local radPorSeg = (spinVel / 100) * SPIN_VUELTAS_EN_100 * math.pi * 2
+	spinRaiz.CFrame = spinRaiz.CFrame * CFrame.Angles(0, radPorSeg * dt * SPIN_SENTIDO, 0)
+end)
+
+-- Auto Jump: salta solo cada vez que tocas el suelo
+local AJ_TECLA = Enum.KeyCode.J -- tecla para encender/apagar
+local ajActivo = false
+local ajCooldown = 0.0001       -- segundos entre saltos (usa punto decimal, nunca comas)
+local ajUltimo = 0
+
+local setAutoJump, ajRow = toggle(autoJump, "Auto Jump", false, function(v)
+	ajActivo = v
+end)
+keyButton(ajRow, AJ_TECLA, function(k) AJ_TECLA = k end)
+
+local cooldownBox
+cooldownBox = input(autoJump, "Jump Cooldown", tostring(ajCooldown), function(v)
+	local n = tonumber((string.gsub(v, ",", "."))) -- acepta 0,5 o 0.5
+	if n and n == n and n >= 0 then
+		ajCooldown = n
+	end
+	if cooldownBox then cooldownBox.Text = tostring(ajCooldown) end
+end)
+
+UIS.InputBegan:Connect(function(inp, gp)
+	if gp or hubClosed or listeningKey then return end
+	if inp.KeyCode == AJ_TECLA then
+		setAutoJump(not ajActivo)
+	end
+end)
+
+local function ajPuedeSaltar(hum)
+	if not hum or hum.Health <= 0 or hum.Sit then return false end
+	local state = hum:GetState()
+	return state ~= Enum.HumanoidStateType.Freefall and state ~= Enum.HumanoidStateType.Jumping
+end
+
+RunService.Stepped:Connect(function()
+	if not ajActivo or hubClosed then return end
+	local now = os.clock()
+	if now - ajUltimo < ajCooldown then return end
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if ajPuedeSaltar(hum) then
+		ajUltimo = now
+		hum.Jump = true
+	end
+end)
+
+-- Air Strafe: cambia la aceleración en el aire (módulo "Movement" del personaje)
+-- usa hookfunction: solo funciona en un executor, en Studio no hace nada
+local AIR_DEFAULT = 182 -- valor original del juego
+local airActivo, airValor = false, AIR_DEFAULT
+local airMod, airOld
+
+local function airQuitarHook()
+	if airMod and airOld and hookfunction then
+		pcall(hookfunction, airMod.Accelerate, airOld)
+	end
+	airMod, airOld = nil, nil
+end
+
+local function airPonerHook(char)
+	airQuitarHook()
+	if not airActivo or not hookfunction or not char then return end
+	local ok, mod = pcall(function()
+		return require(char:WaitForChild("Movement", 10))
+	end)
+	if not ok or type(mod) ~= "table" or type(mod.Accelerate) ~= "function" then return end
+	if not airActivo or char ~= player.Character then return end
+	local old
+	old = hookfunction(mod.Accelerate, function(...)
+		local args = table.pack(...)
+		if airActivo then
+			if args[3] == AIR_DEFAULT then args[3] = airValor end
+			if args[4] == AIR_DEFAULT then args[4] = airValor end
+		end
+		return old(table.unpack(args, 1, args.n))
+	end)
+	airMod, airOld = mod, old
+end
+
+-- quita el hook del script viejo si se había ejecutado antes
+if _G.NOOB_STRAFE then
+	pcall(function()
+		if _G.NOOB_STRAFE.clean then _G.NOOB_STRAFE.clean() end
+		if _G.NOOB_STRAFE.charConn then _G.NOOB_STRAFE.charConn:Disconnect() end
+	end)
+	_G.NOOB_STRAFE = nil
+end
+
+player.CharacterAdded:Connect(function(char)
+	task.wait(1)
+	if airActivo then airPonerHook(char) end
+end)
+
+local setAirStrafe = toggle(airStrafe, "Air Strafe", false, function(v)
+	if v == airActivo then return end
+	airActivo = v
+	if v then
+		task.spawn(airPonerHook, player.Character)
+	else
+		airQuitarHook()
+	end
+end)
+
+local strafeBox
+strafeBox = input(airStrafe, "Strafe Speed", tostring(AIR_DEFAULT), function(v)
+	local n = tonumber((string.gsub(v, ",", ".")))
+	if n and n == n and n >= 0 then
+		airValor = n
+	end
+	if strafeBox then strafeBox.Text = tostring(airValor) end
+end)
+
+-- Hitbox Expander: hitbox más grande en los cactus (solo en tu pantalla)
+local HB_NOMBRES = {Cactus1 = true, Cactus2 = true} -- modelos que reciben hitbox
+local HB_NOMBRE = "CactusHitbox"
+local HB_TECLA = Enum.KeyCode.R -- mostrar/ocultar las hitboxes
+local HB_ROJO = Color3.fromRGB(255, 40, 40)
+
+local hbActivo, hbVisible, hbTam = false, false, 2
+local hbCajas = {} -- [part] = true
+local hbConns = {}
+
+local function hbPintar(part)
+	if hbVisible then
+		part.Color = HB_ROJO
+		part.Material = Enum.Material.Neon
+		part.Transparency = 0.55
+	else
+		part.Color = Color3.fromRGB(163, 162, 165)
+		part.Material = Enum.Material.SmoothPlastic
+		part.Transparency = 1
+	end
+end
+
+local function hbRegistrar(part)
+	part.CanCollide = true
+	part.CanTouch = true
+	part.CanQuery = true
+	part.Size = Vector3.new(hbTam, part.Size.Y, hbTam)
+	hbCajas[part] = true
+	hbPintar(part)
+end
+
+local function hbCrear(model)
+	if not hbActivo then return end
+	local existing = model:FindFirstChild(HB_NOMBRE)
+	if existing and existing:IsA("BasePart") then
+		hbRegistrar(existing)
+		return
+	end
+	if not model:FindFirstChildWhichIsA("BasePart", true) then
+		model.DescendantAdded:Wait() -- espera a que cargue el cactus
+		if not hbActivo or not model.Parent or model:FindFirstChild(HB_NOMBRE) then return end
+	end
+	local cf, size = model:GetBoundingBox()
+	local hitbox = Instance.new("Part")
+	hitbox.Name = HB_NOMBRE
+	hitbox.Size = Vector3.new(hbTam, math.max(size.Y, 0.1), hbTam)
+	hitbox.CFrame = CFrame.new(cf.Position)
+	hitbox.Anchored = true
+	hitbox.Massless = true
+	hitbox.CastShadow = false
+	hitbox.Parent = model
+	hbRegistrar(hitbox)
+end
+
+local function hbRevisar(desc)
+	if desc:IsA("Model") and HB_NOMBRES[desc.Name] then
+		task.spawn(hbCrear, desc)
+	end
+end
+
+-- busca los cactus dentro de Workspace.Game (también cuando cambia el mapa)
+local function hbConectar(gameFolder)
+	for _, desc in gameFolder:GetDescendants() do
+		hbRevisar(desc)
+	end
+	table.insert(hbConns, gameFolder.DescendantAdded:Connect(hbRevisar))
+end
+
+local function hbIniciar()
+	local gameFolder = workspace:FindFirstChild("Game")
+	if gameFolder then
+		hbConectar(gameFolder)
+	else
+		table.insert(hbConns, workspace.ChildAdded:Connect(function(child)
+			if child.Name == "Game" and hbActivo and #hbConns == 1 then
+				hbConectar(child)
+			end
+		end))
+	end
+end
+
+local function hbQuitar()
+	for _, c in hbConns do c:Disconnect() end
+	table.clear(hbConns)
+	for part in hbCajas do
+		if part.Parent then part:Destroy() end
+	end
+	table.clear(hbCajas)
+end
+
+local function hbCadaCaja(fn)
+	for part in hbCajas do
+		if part.Parent then fn(part) else hbCajas[part] = nil end
+	end
+end
+
+local setHitbox = toggle(tHitbox, "Cactus Hitbox", false, function(v)
+	if v == hbActivo then return end
+	hbActivo = v
+	if v then hbIniciar() else hbQuitar() end
+end)
+
+local setShowHitbox, showRow = toggle(tHitbox, "Show Hitboxes", false, function(v)
+	hbVisible = v
+	hbCadaCaja(hbPintar)
+end)
+keyButton(showRow, HB_TECLA, function(k) HB_TECLA = k end)
+
+slider(tHitbox, "Hitbox Size", 1, 5, hbTam, 1, function(v)
+	hbTam = v
+	hbCadaCaja(function(part)
+		part.Size = Vector3.new(v, part.Size.Y, v)
+	end)
+end)
+
+UIS.InputBegan:Connect(function(inp, gp)
+	if gp or hubClosed or listeningKey then return end
+	if inp.KeyCode == HB_TECLA then
+		setShowHitbox(not hbVisible)
+	end
+end)
+
+-- FPS Boost: 3 modos de gráficos (solo en tu pantalla, Normal lo deja todo como estaba)
+-- (va dentro de una función para no pasar el límite de variables locales del script)
+;(function()
+local Lighting = game:GetService("Lighting")
+local fbNivel = 1 -- 1 = Normal, 2 = Low, 3 = Potato
+local fbGen = 0
+local fbGuardado = {} -- valores originales de cada objeto para poder restaurarlos
+local fbConns = {}
+
+local function fbSet(obj, prop, value)
+	local saved = fbGuardado[obj]
+	if not saved then
+		saved = {}
+		fbGuardado[obj] = saved
+	end
+	if saved[prop] == nil then
+		local ok, cur = pcall(function() return obj[prop] end)
+		if not ok then return end
+		saved[prop] = cur
+	end
+	pcall(function() obj[prop] = value end)
+end
+
+local function fbAplicar(obj, nivel)
+	if obj:IsA("BasePart") then
+		if obj.Name == HB_NOMBRE then return end -- no tocar las hitboxes
+		fbSet(obj, "CastShadow", false)
+		if nivel >= 3 then
+			fbSet(obj, "Material", Enum.Material.SmoothPlastic)
+			fbSet(obj, "Reflectance", 0)
+			if obj:IsA("MeshPart") then fbSet(obj, "TextureID", "") end
+		end
+	elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
+		or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then
+		fbSet(obj, "Enabled", false)
+	elseif obj:IsA("Texture") then
+		fbSet(obj, "Transparency", 1)
+	elseif obj:IsA("Decal") then
+		if nivel >= 3 then fbSet(obj, "Transparency", 1) end
+	elseif obj:IsA("SpecialMesh") then
+		if nivel >= 3 then fbSet(obj, "TextureId", "") end
+	elseif obj:IsA("SurfaceAppearance") then
+		if nivel >= 3 then fbSet(obj, "Parent", nil) end
+	elseif obj:IsA("Shirt") then
+		if nivel >= 3 then fbSet(obj, "ShirtTemplate", "") end
+	elseif obj:IsA("Pants") then
+		if nivel >= 3 then fbSet(obj, "PantsTemplate", "") end
+	elseif obj:IsA("ShirtGraphic") then
+		if nivel >= 3 then fbSet(obj, "Graphic", "") end
+	elseif obj:IsA("PostEffect") then
+		if obj ~= glassBlur then fbSet(obj, "Enabled", false) end
+	elseif obj:IsA("Atmosphere") then
+		fbSet(obj, "Density", 0)
+		fbSet(obj, "Haze", 0)
+		fbSet(obj, "Glare", 0)
+	elseif obj:IsA("Clouds") then
+		fbSet(obj, "Enabled", false)
+	elseif obj:IsA("Explosion") then
+		fbSet(obj, "Visible", false)
+	end
+end
+
+local function fbGlobal(nivel)
+	fbSet(Lighting, "GlobalShadows", false)
+	fbSet(Lighting, "ShadowSoftness", 0)
+	fbSet(Lighting, "EnvironmentDiffuseScale", 0)
+	fbSet(Lighting, "EnvironmentSpecularScale", 0)
+	local terrain = workspace:FindFirstChildOfClass("Terrain")
+	if terrain then
+		fbSet(terrain, "Decoration", false)
+		fbSet(terrain, "WaterWaveSize", 0)
+		fbSet(terrain, "WaterWaveSpeed", 0)
+		fbSet(terrain, "WaterReflectance", 0)
+		if nivel >= 3 then fbSet(terrain, "WaterTransparency", 0) end
+	end
+	-- calidad de gráficos al mínimo
+	pcall(function() fbSet(settings().Rendering, "QualityLevel", Enum.QualityLevel.Level01) end)
+	pcall(function()
+		fbSet(UserSettings():GetService("UserGameSettings"), "SavedQualityLevel", Enum.SavedQualitySetting.QualityLevel1)
+	end)
+end
+
+local function fbRestaurar()
+	for obj, props in fbGuardado do
+		for prop, value in props do
+			pcall(function() obj[prop] = value end)
+		end
+	end
+	table.clear(fbGuardado)
+end
+
+local function fbModo(nivel)
+	if nivel == fbNivel then return end
+	fbGen += 1
+	local gen = fbGen
+	fbNivel = nivel
+	for _, c in fbConns do c:Disconnect() end
+	table.clear(fbConns)
+	fbRestaurar()
+	if nivel == 1 then return end
+	fbGlobal(nivel)
+	for _, root in {workspace, Lighting} do
+		for i, d in root:GetDescendants() do
+			if gen ~= fbGen then return end -- se eligió otro modo mientras tanto
+			fbAplicar(d, nivel)
+			if i % 3000 == 0 then task.wait() end
+		end
+	end
+	if gen ~= fbGen then return end
+	-- lo que aparezca después también se baja
+	table.insert(fbConns, workspace.DescendantAdded:Connect(function(d) fbAplicar(d, nivel) end))
+	table.insert(fbConns, Lighting.DescendantAdded:Connect(function(d) fbAplicar(d, nivel) end))
+end
+
+local fbFilas = {}
+local function fbMarcar(nivel)
+	for i, r in fbFilas do
+		local sel = i == nivel
+		r.dot.Visible = sel
+		r.radio.Color = sel and L.neon or C.sub
+		r.stroke.Color = sel and L.border or C.border
+		r.stroke.Transparency = sel and 0.15 or 0.5
+		r.title.TextColor3 = sel and C.white or C.text
+	end
+end
+
+local function fbFila(nivel, titleStr, descStr)
+	local f = rowFrame(tBoost, 64)
+	local t1 = text(f, titleStr, FONT_B, 14, C.text)
+	t1.Size = UDim2.new(1, -80, 0, 18)
+	t1.Position = UDim2.fromOffset(16, 13)
+	local t2 = text(f, descStr, FONT, 12, C.sub)
+	t2.Size = UDim2.new(1, -80, 0, 16)
+	t2.Position = UDim2.fromOffset(16, 34)
+
+	local radio = Instance.new("Frame")
+	radio.Size = UDim2.fromOffset(20, 20)
+	radio.AnchorPoint = Vector2.new(1, 0.5)
+	radio.Position = UDim2.new(1, -18, 0.5, 0)
+	radio.BackgroundTransparency = 1
+	radio.Parent = f
+	corner(radio, 10)
+	local radioStroke = stroke(radio, C.sub, 2, 0)
+	local dotF = Instance.new("Frame")
+	dotF.Size = UDim2.fromOffset(10, 10)
+	dotF.AnchorPoint = Vector2.new(0.5, 0.5)
+	dotF.Position = UDim2.fromScale(0.5, 0.5)
+	dotF.BackgroundColor3 = L.neon
+	dotF.BorderSizePixel = 0
+	dotF.Visible = false
+	dotF.Parent = radio
+	corner(dotF, 5)
+
+	local hit = Instance.new("TextButton")
+	hit.Size = UDim2.fromScale(1, 1)
+	hit.BackgroundTransparency = 1
+	hit.Text = ""
+	hit.Parent = f
+	hit.MouseButton1Click:Connect(function()
+		fbMarcar(nivel)
+		task.spawn(fbModo, nivel)
+	end)
+	fbFilas[nivel] = {stroke = f:FindFirstChildOfClass("UIStroke"), radio = radioStroke, dot = dotF, title = t1}
+end
+
+fbFila(1, "Normal", "Default graphics, nothing changed.")
+fbFila(2, "Low", "Minimum graphics, no shadows, effects or some textures.")
+fbFila(3, "Potato", "No textures at all, plastic materials. Maximum FPS.")
+fbMarcar(1)
+end)()
+
+-- Skies: los cielos del shader 4Phant0nmnn (solo el cielo, no toca la iluminación)
+;(function()
+local Lighting = game:GetService("Lighting")
+local SKY_LISTA = { -- nombre, Bk, Dn, Ft, Lf, Rt, Up
+	{"Clockwork Clouds", "134612281360909", "135894200466484", "136874646410117", "114475776830763", "84451061100634", "122947185124235"},
+	{"Purple Void", "76189443644255", "96142650793045", "84132497276297", "117008061366919", "74203136036040", "92209632503067"},
+	{"Blue", "101937755786830", "130985965387874", "110158710601688", "134311061582349", "100841709986852", "95350315324970"},
+	{"Bubble Teal", "103784264754996", "139141519550802", "118643650939963", "136258763574121", "80164222293306", "88580337131022"},
+	{"Chill Pink", "118207520625284", "132439873953469", "102565262398046", "138607277545109", "89305520196648", "89380866939918"},
+	{"Light Pink", "134610223843606", "99176787657552", "130401681744482", "116731322701868", "123992597745152", "90316603987910"},
+	{"Sky Purple", "136903708404751", "83734550505833", "138640842447004", "124880918329631", "125180772550409", "110413612365796"},
+	{"Pandora", "81215226297854", "107109344200675", "115258412499326", "73866850728908", "85447371250658", "107637292032155"},
+	{"Nibiru", "111622903331601", "96354815314390", "103439563595693", "102190380697376", "86129077796631", "103578350036393"},
+	{"Red Koi", "92226175200599", "93840303299017", "128498520668411", "106005046918569", "101537261452294", "76078291698654"},
+	{"Jungle", "102004275178236", "99647411295322", "138350852957040", "74854810425956", "76675655580150", "125406593271521"},
+	{"Goodnight", "82662248441949", "139069019327721", "115741273850066", "72294087335015", "106919946212558", "129371947089664"},
+	{"Grimnight", "104821965438126", "79186197906324", "73831593397359", "77344512896160", "135714991859147", "93438266192657"},
+}
+
+local skyMio, skyConn
+local skyQuitados = {} -- cielos del juego que se quitaron (vuelven con Map Sky)
+
+local function skyRestaurar()
+	if skyConn then skyConn:Disconnect() skyConn = nil end
+	if skyMio then skyMio:Destroy() skyMio = nil end
+	for _, s in skyQuitados do
+		pcall(function() s.Parent = Lighting end)
+	end
+	table.clear(skyQuitados)
+end
+
+local function skyPoner(d)
+	skyRestaurar()
+	local r = "rbxassetid://"
+	local s = Instance.new("Sky")
+	s.Name = "4P_Sky_" .. d[1]
+	s.SkyboxBk, s.SkyboxDn, s.SkyboxFt = r .. d[2], r .. d[3], r .. d[4]
+	s.SkyboxLf, s.SkyboxRt, s.SkyboxUp = r .. d[5], r .. d[6], r .. d[7]
+	s.SunTextureId = "rbxasset://sky/sun.jpg"
+	s.MoonTextureId = "rbxasset://sky/moon.jpg"
+	s.SunAngularSize, s.MoonAngularSize = 21, 11
+	s.StarCount = 0
+	s.CelestialBodiesShown = false
+	for _, c in Lighting:GetChildren() do
+		if c:IsA("Sky") then
+			table.insert(skyQuitados, c)
+			c.Parent = nil
+		end
+	end
+	s.Parent = Lighting
+	skyMio = s
+	-- si el juego pone otro cielo (ej. al cambiar de mapa) se queda el tuyo
+	skyConn = Lighting.ChildAdded:Connect(function(c)
+		if c:IsA("Sky") and c ~= skyMio then
+			table.insert(skyQuitados, c)
+			task.defer(function()
+				if skyMio and c.Parent == Lighting then c.Parent = nil end
+			end)
+		end
+	end)
+end
+
+-- cuadrícula de tarjetas con la vista previa de cada cielo
+local grid = Instance.new("Frame")
+grid.Size = UDim2.new(1, 0, 0, 0)
+grid.AutomaticSize = Enum.AutomaticSize.Y
+grid.BackgroundTransparency = 1
+grid.LayoutOrder = nextOrder(tSkies)
+grid.Parent = tSkies.page
+local gl = Instance.new("UIGridLayout")
+gl.CellSize = UDim2.new(1 / 3, -8, 0, 124)
+gl.CellPadding = UDim2.fromOffset(12, 12)
+gl.SortOrder = Enum.SortOrder.LayoutOrder
+gl.Parent = grid
+
+local tarjetas = {}
+local elegido = 1
+local function marcar(sel)
+	for i, t in tarjetas do
+		local on = i == sel
+		t.stroke.Color = on and L.active or C.border
+		t.stroke.Transparency = on and 0.05 or 0.5
+		t.stroke.Thickness = on and 1.6 or 1
+		t.name.TextColor3 = on and C.white or C.text
+		t.check.Visible = on
+	end
+end
+
+local function tarjeta(i, nombre, ft)
+	local b = Instance.new("TextButton")
+	b.Text = ""
+	b.AutoButtonColor = false
+	b.BackgroundColor3 = C.side
+	b.BackgroundTransparency = GLASS.card
+	b.LayoutOrder = i
+	b.Parent = grid
+	corner(b, 14)
+	local st = stroke(b, C.border, 1, 0.5)
+
+	local img = Instance.new("ImageLabel")
+	img.Size = UDim2.new(1, -12, 0, 84)
+	img.Position = UDim2.fromOffset(6, 6)
+	img.BackgroundColor3 = C.bg
+	img.BorderSizePixel = 0
+	img.ScaleType = Enum.ScaleType.Crop
+	img.Parent = b
+	corner(img, 10)
+	if ft then
+		img.Image = "rbxassetid://" .. ft
+	else
+		local ic = neonIcon(img, "sky", 36, L.neon, 0.7)
+		ic.AnchorPoint = Vector2.new(0.5, 0.5)
+		ic.Position = UDim2.fromScale(0.5, 0.5)
+	end
+
+	local n = text(b, nombre, FONT_B, 13, C.text)
+	n.Size = UDim2.new(1, -44, 0, 22)
+	n.Position = UDim2.fromOffset(12, 94)
+	n.TextTruncate = Enum.TextTruncate.AtEnd
+
+	local check = Instance.new("Frame")
+	check.Size = UDim2.fromOffset(16, 16)
+	check.AnchorPoint = Vector2.new(1, 0)
+	check.Position = UDim2.new(1, -12, 0, 97)
+	check.BackgroundColor3 = L.active
+	check.BorderSizePixel = 0
+	check.Visible = false
+	check.Parent = b
+	corner(check, 8)
+	local inner = Instance.new("Frame")
+	inner.Size = UDim2.fromOffset(6, 6)
+	inner.AnchorPoint = Vector2.new(0.5, 0.5)
+	inner.Position = UDim2.fromScale(0.5, 0.5)
+	inner.BackgroundColor3 = C.white
+	inner.BorderSizePixel = 0
+	inner.Parent = check
+	corner(inner, 3)
+
+	b.MouseEnter:Connect(function()
+		if elegido ~= i then tween(st, {Transparency = 0.2}, 0.2) end
+	end)
+	b.MouseLeave:Connect(function()
+		if elegido ~= i then tween(st, {Transparency = 0.5}, 0.2) end
+	end)
+	b.MouseButton1Click:Connect(function()
+		elegido = i
+		marcar(i)
+		if i == 1 then
+			skyRestaurar()
+		else
+			skyPoner(SKY_LISTA[i - 1])
+		end
+	end)
+	tarjetas[i] = {stroke = st, name = n, check = check}
+end
+
+tarjeta(1, "Map Sky", nil)
+for i, d in SKY_LISTA do
+	tarjeta(i + 1, d[1], d[4])
+end
+marcar(1)
+end)()
+
+selectTab(tDash)
+
+----------------------------------------------------------------
+-- ARRASTRAR (desde la barra de arriba o el nombre)
+----------------------------------------------------------------
+do
+	local dragging, startPos, startInput
+	local function begin(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1
+			or inp.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			startPos = root.Position
+			startInput = inp.Position
+		end
+	end
+	top.InputBegan:Connect(begin)
+	sideHead.InputBegan:Connect(begin)
+	UIS.InputChanged:Connect(function(inp)
+		if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement
+			or inp.UserInputType == Enum.UserInputType.Touch) then
+			local d = inp.Position - startInput
+			root.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end)
+	UIS.InputEnded:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1
+			or inp.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+end
+
+local SPIN_SPEED = 30 -- grados por segundo (giro lento del gato)
+
+-- escala para animar la ventana al volver
+local mainScale = Instance.new("UIScale")
+mainScale.Parent = main
+
+----------------------------------------------------------------
+-- BOTÓN MINIMIZADO (gato girando con alas)
+----------------------------------------------------------------
+local bubble = Instance.new("Frame")
+bubble.Size = UDim2.fromOffset(260, 84)
+bubble.AnchorPoint = Vector2.new(0.5, 0.5)
+bubble.BackgroundTransparency = 1
+bubble.Visible = false
+bubble.Parent = gui
+local bubbleScale = Instance.new("UIScale")
+bubbleScale.Parent = bubble
+
+-- todo lo que gira (gato + alas) va dentro de este marco
+local spinner = Instance.new("Frame")
+spinner.Size = UDim2.fromScale(1, 1)
+spinner.AnchorPoint = Vector2.new(0.5, 0.5)
+spinner.Position = UDim2.fromScale(0.5, 0.5)
+spinner.BackgroundTransparency = 1
+spinner.Parent = bubble
+
+-- alas: pegadas al gato, rectas, con la base exactamente a la mitad del círculo
+-- (si usas un ID en ICON_IDS.wings, la imagen debe medir 112x49 para que se recorte bien)
+local WING_GAP = 30          -- distancia del centro del gato a la base de cada ala (menos = más pegadas)
+local WING_H = 83            -- alto de cada ala en pantalla
+local WING_SCALE = WING_H / 49
+local WING_ROOT_Y = 35 / 49  -- altura de la base del ala dentro de la imagen
+local function makeWing(sideN) -- -1 = izquierda, 1 = derecha
+	local rectX, rectW = 0, 55                    -- ala izquierda: columnas 0-54
+	if sideN == 1 then rectX, rectW = 59, 53 end  -- ala derecha: columnas 59-111
+	local w = Instance.new("ImageLabel")
+	w.Size = UDim2.fromOffset(math.round(rectW * WING_SCALE), WING_H)
+	w.AnchorPoint = Vector2.new(sideN == -1 and 1 or 0, WING_ROOT_Y) -- se ancla en la base del ala
+	w.Position = UDim2.new(0.5, sideN * WING_GAP, 0.5, 0)
+	w.BackgroundTransparency = 1
+	w.ScaleType = Enum.ScaleType.Stretch
+	w.ZIndex = 1
+	w.Parent = spinner
+	setImage(w, "wings")
+	w.ImageRectOffset = Vector2.new(rectX, 0)
+	w.ImageRectSize = Vector2.new(rectW, 49)
+	return w
+end
+makeWing(-1)
+makeWing(1)
+
+local catBtn = Instance.new("ImageButton")
+catBtn.Size = UDim2.fromOffset(66, 66)
+catBtn.AnchorPoint = Vector2.new(0.5, 0.5)
+catBtn.Position = UDim2.fromScale(0.5, 0.5)
+catBtn.BackgroundColor3 = C.side
+catBtn.AutoButtonColor = false
+catBtn.ZIndex = 2
+catBtn.Parent = spinner
+corner(catBtn, 1000)
+stroke(catBtn, C.accent, 2, 0)
+setImage(catBtn, "cat")
+
+RunService.RenderStepped:Connect(function(dt)
+	if bubble.Visible then
+		spinner.Rotation = (spinner.Rotation + SPIN_SPEED * dt) % 360
+	end
+end)
+
+local function minimize()
+	bubble.Position = root.Position
+	root.Visible = false
+	bubble.Visible = true
+	bubbleScale.Scale = 0.3
+	TweenService:Create(bubbleScale, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
+end
+
+local function restore()
+	root.Position = bubble.Position
+	bubble.Visible = false
+	root.Visible = true
+	mainScale.Scale = 0.9
+	TweenService:Create(mainScale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
+end
+
+minBtn.MouseButton1Click:Connect(minimize)
+
+-- arrastrar el gato; un clic sin mover lo vuelve a abrir
+do
+	local dragging, moved, startInput, startPos
+	catBtn.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1
+			or inp.UserInputType == Enum.UserInputType.Touch then
+			dragging, moved = true, false
+			startInput, startPos = inp.Position, bubble.Position
+		end
+	end)
+	UIS.InputChanged:Connect(function(inp)
+		if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement
+			or inp.UserInputType == Enum.UserInputType.Touch) then
+			local d = inp.Position - startInput
+			if d.Magnitude > 4 then moved = true end
+			bubble.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end)
+	UIS.InputEnded:Connect(function(inp)
+		if dragging and (inp.UserInputType == Enum.UserInputType.MouseButton1
+			or inp.UserInputType == Enum.UserInputType.Touch) then
+			dragging = false
+			if not moved then restore() end
+		end
+	end)
+end
+
+----------------------------------------------------------------
+-- CONFIRMAR CIERRE (fondo se oscurece poco a poco)
+----------------------------------------------------------------
+local DIM = 0.45 -- qué tan oscuro se pone el fondo (0 = negro, 1 = nada)
+local FADE = 0.3
+
+local overlay = Instance.new("TextButton") -- bloquea los clics de atrás
+overlay.Size = UDim2.fromScale(1, 1)
+overlay.BackgroundColor3 = Color3.new(0, 0, 0)
+overlay.BackgroundTransparency = 1
+overlay.AutoButtonColor = false
+overlay.Text = ""
+overlay.ZIndex = 50
+overlay.Visible = false
+overlay.Parent = main
+
+local dialog = Instance.new("CanvasGroup")
+dialog.Size = UDim2.fromOffset(340, 164)
+dialog.AnchorPoint = Vector2.new(0.5, 0.5)
+dialog.Position = UDim2.fromScale(0.5, 0.5)
+dialog.BackgroundColor3 = C.bg
+dialog.GroupTransparency = 1
+dialog.ZIndex = 51
+dialog.Active = true -- los clics dentro del cuadro no lo cierran
+dialog.Parent = overlay
+corner(dialog, 16)
+stroke(dialog, C.border, 1, 0.2)
+local dialogScale = Instance.new("UIScale")
+dialogScale.Parent = dialog
+
+local dTitle = text(dialog, "Close Window", FONT_B, 18, C.text)
+dTitle.Size = UDim2.new(1, -36, 0, 22)
+dTitle.Position = UDim2.fromOffset(20, 18)
+dTitle.ZIndex = 52
+
+local dBody = text(dialog, "Do you want to close this window?\nYou will not be able to open it again.", FONT, 14, C.sub)
+dBody.Size = UDim2.new(1, -40, 0, 40)
+dBody.Position = UDim2.fromOffset(20, 46)
+dBody.TextWrapped = true
+dBody.TextYAlignment = Enum.TextYAlignment.Top
+dBody.ZIndex = 52
+
+local cancelBtn = Instance.new("TextButton")
+cancelBtn.Size = UDim2.new(0.5, -18, 0, 42)
+cancelBtn.Position = UDim2.new(0, 14, 1, -56)
+cancelBtn.BackgroundColor3 = C.side
+cancelBtn.AutoButtonColor = false
+cancelBtn.Font = FONT_B
+cancelBtn.TextSize = 15
+cancelBtn.TextColor3 = C.text
+cancelBtn.Text = "Cancel"
+cancelBtn.ZIndex = 52
+cancelBtn.Parent = dialog
+corner(cancelBtn, 12)
+stroke(cancelBtn)
+cancelBtn.MouseEnter:Connect(function() tween(cancelBtn, {BackgroundColor3 = C.panel}) end)
+cancelBtn.MouseLeave:Connect(function() tween(cancelBtn, {BackgroundColor3 = C.side}) end)
+
+local confirmBtn = gradButton(dialog, "Close Window")
+confirmBtn.Size = UDim2.new(0.5, -18, 0, 42)
+confirmBtn.Position = UDim2.new(0.5, 4, 1, -56)
+confirmBtn.ZIndex = 52
+
+local fadeInfo = TweenInfo.new(FADE, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local dialogOpen = false
+
+local function showDialog()
+	if dialogOpen then return end
+	dialogOpen = true
+	overlay.Visible = true
+	dialogScale.Scale = 0.92
+	TweenService:Create(overlay, fadeInfo, {BackgroundTransparency = DIM}):Play()
+	TweenService:Create(dialog, fadeInfo, {GroupTransparency = 0}):Play()
+	TweenService:Create(dialogScale, fadeInfo, {Scale = 1}):Play()
+end
+
+local function hideDialog()
+	if not dialogOpen then return end
+	dialogOpen = false
+	TweenService:Create(overlay, fadeInfo, {BackgroundTransparency = 1}):Play()
+	TweenService:Create(dialogScale, fadeInfo, {Scale = 0.92}):Play()
+	local t = TweenService:Create(dialog, fadeInfo, {GroupTransparency = 1})
+	t.Completed:Connect(function()
+		if not dialogOpen then overlay.Visible = false end
+	end)
+	t:Play()
+end
+
+closeBtn.MouseButton1Click:Connect(showDialog)
+cancelBtn.MouseButton1Click:Connect(hideDialog)
+overlay.MouseButton1Click:Connect(hideDialog) -- clic fuera del cuadro = cancelar
+
+confirmBtn.MouseButton1Click:Connect(function()
+	hubClosed = true
+	if setSpin then setSpin(false) end -- deja de girar y devuelve el AutoRotate
+	if setAutoJump then setAutoJump(false) end
+	if setHitbox then setHitbox(false) end
+	if setAirStrafe then setAirStrafe(false) end
+	local t = TweenService:Create(main, TweenInfo.new(0.25), {GroupTransparency = 1})
+	t.Completed:Connect(function() gui:Destroy() end)
+	t:Play()
+end)
+
+UIS.InputBegan:Connect(function(inp, gp)
+	if gp or hubClosed or listeningKey then return end
+	if inp.KeyCode == TOGGLE_KEY then
+		if bubble.Visible then
+			restore()
+		else
+			root.Visible = not root.Visible
+		end
+	end
+end)
